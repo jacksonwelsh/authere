@@ -121,6 +121,7 @@ test('registration supports browsers without newer WebAuthn serialization helper
   await page.route('**/api/settings', route => route.fulfill({ json: { ldap: { password_mode: 'primary_only' } } }));
   await page.route('**/api/me/totp', route => route.fulfill({ json: { enabled: false, pending: false } }));
   await page.route('**/api/me/passkeys', route => route.fulfill({ json: [] }));
+  await page.route('**/api/me/ssh-keys', route => route.fulfill({ json: [] }));
   await page.route('**/api/me/passkeys/register/start', async route => {
     expect(route.request().postDataJSON()).toEqual({ name: 'Portable passkey' });
     await route.fulfill({ json: {

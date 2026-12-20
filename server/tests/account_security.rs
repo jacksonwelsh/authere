@@ -191,3 +191,71 @@ async fn reset_only_consumes_the_link_if_password_and_sessions_change_together()
         .fetch_one(&mut *conn).await.unwrap();
     assert_eq!(resets, 1);
 }
+
+#[tokio::test]
+async fn ssh_keys_are_owned_by_user_id_and_lookup_requires_an_active_account() {
+    use authere_server::handlers::ssh_keys::*;
+    use axum::{Extension, extract::Query, http::HeaderMap};
+
+    let state = state().await;
+    let mut alice = seed_user(&state).await;
+    let bob = User::new("bob".into(), "Bob".into(), None);
+    bob.save(&mut state.db_pool.acquire().await.unwrap()).await.unwrap();
+    let owner = AuthUser { user_id: alice.id, roles: vec![] };
+    let other = AuthUser { user_id: bob.id, roles: vec![] };
+    let key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIL08DqMihGzb4vG20AMRwZbmLSmZfsM5NlYuG7aPM2VK";
+    let add = |auth, comment: &str| add_ssh_key(
+        State(state.clone()), audit_context(), auth,
+        Json(AddSshKey { name: " Laptop ".into(), public_key: format!("{key} {comment}") }),
+    );
+    let (_, Json(created)) = add(owner.clone(), "comment").await.unwrap();
+    assert_eq!(created.name, "Laptop");
+    let duplicate = add(owner.clone(), "other-comment").await.into_response();
+    assert_eq!(duplicate.status(), StatusCode::CONFLICT);
+    assert!(list_ssh_keys(State(state.clone()), other.clone()).await.unwrap().0.is_empty());
+    let remove = |auth| delete_ssh_key(State(state.clone()), audit_context(), auth, Path(created.id));
+    assert_eq!(remove(other).await.into_response().status(), StatusCode::NOT_FOUND);
+
+    let lookup = |user_id| {
+        let token = "ssh-lookup-test-token-for-isolated-workers";
+        let mut headers = HeaderMap::new();
+        headers.insert("authorization", format!("Bearer {token}").parse().unwrap());
+        authorized_keys(State(state.clone()), Extension(LookupToken::new(Some(token))),
+            headers, Path("ALIce".into()), Query(LookupQuery { user_id }))
+    };
+    assert_eq!(lookup(None).await.unwrap(), format!("{key}\n"));
+    assert_eq!(lookup(Some(alice.id)).await.unwrap(), format!("{key}\n"));
+    assert_eq!(lookup(Some(bob.id)).await.unwrap(), "");
+    alice.set_active(false, &mut state.db_pool.acquire().await.unwrap()).await.unwrap();
+    assert_eq!(lookup(None).await.unwrap(), "");
+    alice.set_active(true, &mut state.db_pool.acquire().await.unwrap()).await.unwrap();
+    assert_eq!(remove(owner).await.unwrap(), StatusCode::NO_CONTENT);
+    assert_eq!(lookup(None).await.unwrap(), "");
+
+    let events: Vec<String> = sqlx::query_scalar(
+        "SELECT event_type FROM audit_log WHERE user_id = ? AND event_type LIKE 'ssh_key_%' ORDER BY id"
+    ).bind(alice.id).fetch_all(&state.db_pool).await.unwrap();
+    assert_eq!(events, ["ssh_key_created", "ssh_key_deleted"]);
+}
+
+#[tokio::test]
+async fn ssh_key_limit_is_per_account() {
+    use authere_server::handlers::ssh_keys::{AddSshKey, add_ssh_key};
+    use ssh_key::{PublicKey, public::Ed25519PublicKey};
+
+    let state = state().await;
+    let alice = seed_user(&state).await;
+    let bob = User::new("bob".into(), "Bob".into(), None);
+    bob.save(&mut state.db_pool.acquire().await.unwrap()).await.unwrap();
+    let add = |user_id, index| {
+        let signing_key = SigningKey::from_bytes(&[index; 32]);
+        let key = PublicKey::from(Ed25519PublicKey(signing_key.verifying_key().to_bytes()));
+        add_ssh_key(State(state.clone()), audit_context(), AuthUser { user_id, roles: vec![] },
+            Json(AddSshKey { name: format!("Key {index}"), public_key: key.to_openssh().unwrap() }))
+    };
+    for index in 1..=20 {
+        assert_eq!(add(alice.id, index).await.unwrap().0, StatusCode::CREATED);
+    }
+    assert_eq!(add(alice.id, 21).await.into_response().status(), StatusCode::CONFLICT);
+    assert_eq!(add(bob.id, 1).await.unwrap().0, StatusCode::CREATED);
+}

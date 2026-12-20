@@ -6,6 +6,7 @@ import { mkMe } from './factories';
 export const defaultHandlers = [
   http.get('/api/me', () => HttpResponse.json(mkMe())),
   http.get('/api/me/passkeys', () => HttpResponse.json([])),
+  http.get('/api/me/ssh-keys', () => HttpResponse.json([])),
   http.get('/api/me/totp', () => HttpResponse.json({ enabled: false, pending: false })),
   http.post('/api/auth/browser-refresh', () => HttpResponse.json({})),
   http.post('/api/auth/browser-logout', () => HttpResponse.json({})),

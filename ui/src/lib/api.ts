@@ -418,3 +418,17 @@ export interface Passkey {
 export const listMyPasskeys = () => request<Passkey[]>('/api/me/passkeys');
 export const deleteMyPasskey = (id: string) =>
   request<void>(`/api/me/passkeys/${id}`, { method: 'DELETE' });
+
+export interface SshKey {
+  id: string;
+  name: string;
+  public_key: string;
+  fingerprint: string;
+  created_at: number;
+}
+
+export const listMySshKeys = () => request<SshKey[]>('/api/me/ssh-keys');
+export const addMySshKey = (name: string, public_key: string) =>
+  request<SshKey>('/api/me/ssh-keys', { method: 'POST', body: JSON.stringify({ name, public_key }) });
+export const deleteMySshKey = (id: string) =>
+  request<void>(`/api/me/ssh-keys/${id}`, { method: 'DELETE' });

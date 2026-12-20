@@ -234,10 +234,12 @@ async fn run() -> Result<bool, AppError> {
 
     use authere_server::handlers::{
         admin, app_passwords, application, auth, oauth, passkeys, password_reset, registration, role,
-        totp, user,
+        ssh_keys, totp, user,
     };
 
     let shutdown_handle = state.shutdown.clone();
+    let lookup_token =
+        ssh_keys::LookupToken::new(env::var("AUTHERE_SSH_LOOKUP_TOKEN").ok().as_deref());
 
     let (router, api) = OpenApiRouter::with_openapi(ApiDoc::openapi())
         .routes(routes!(user::create_user, user::get_users))
@@ -281,6 +283,9 @@ async fn run() -> Result<bool, AppError> {
         // User self-service
         .routes(routes!(user::get_me, user::update_me))
         .routes(routes!(user::change_my_password))
+        .routes(routes!(ssh_keys::list_ssh_keys, ssh_keys::add_ssh_key))
+        .routes(routes!(ssh_keys::delete_ssh_key))
+        .routes(routes!(ssh_keys::authorized_keys))
         .routes(routes!(user::admin_change_user_password))
         .routes(routes!(password_reset::create_link))
         .routes(routes!(password_reset::reset_password))
@@ -371,6 +376,7 @@ async fn run() -> Result<bool, AppError> {
         .on_response(tower_http::trace::DefaultOnResponse::new().level(tracing::Level::INFO));
 
     let router = router
+        .layer(axum::Extension(lookup_token))
         .layer(axum::middleware::from_fn_with_state(
             browser_security,
             authere_server::browser_security::protect_browser_requests,

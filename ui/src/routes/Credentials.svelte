@@ -21,6 +21,7 @@
   import Input from '../lib/components/Input.svelte';
   import Modal from '../lib/components/Modal.svelte';
   import Passkeys from '../lib/components/Passkeys.svelte';
+  import SshKeys from '../lib/components/SshKeys.svelte';
   import { toasts } from '../lib/toast.svelte';
 
   let currentPassword = $state('');
@@ -233,7 +234,7 @@
   <header class="page-header">
     <div>
       <h1 class="au-h3">Credentials</h1>
-      <p class="au-micro au-fg-3">Manage your sign-in methods</p>
+      <p class="au-micro au-fg-3">Manage your sign-in methods and SSH keys</p>
     </div>
   </header>
 
@@ -366,6 +367,8 @@
       </div>
     {/if}
   </div>
+
+  <SshKeys />
 
   {#if appPasswordsAvailable}
     <div class="credential-card">

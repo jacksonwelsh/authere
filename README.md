@@ -9,6 +9,7 @@ Authere is a small Rust auth service intended to replace [Authentik](https://goa
 - **LDAP** with enough surface area to authenticate Jellyfin against
 - **TOTP** as a second factor
 - **Passkeys** for passwordless, phishing-resistant sign-in that satisfies MFA
+- **SSH public keys** with self-service registration and token-protected lookup for SSH hosts
 - **Audit log** with an admin UI
 
 The server is Axum + SQLx + SQLite. The UI is Svelte, compiled into the release binary.
@@ -59,6 +60,7 @@ GROUP BY username COLLATE NOCASE HAVING count(*) > 1;
 LDAP, session expiry, and invitations are all configured at runtime through the admin UI. The handful of things that need to be set as env vars:
 
 - `AUTHERE_KEY_SECRET`: 32 hex bytes, used to encrypt the JWT signing key at rest
+- `AUTHERE_SSH_LOOKUP_TOKEN`: optional shared secret for SSH key lookup. Leave unset to disable lookup.
 - `DATABASE_URL`: SQLite connection string (default `sqlite:./data.db`)
 - `AUTHERE_BIND_ADDR`: listen address (default `0.0.0.0:3000`)
 - `AUTHERE_ORIGIN`: public URL, used for password reset links, forward-auth redirects, the OIDC issuer, and passkey origin/RP validation
@@ -129,6 +131,46 @@ Passkey checks: `cargo test --test passkey_flow` in `server/`, and
 CTAP2 authenticator end to end. Firefox and WebKit exercise browser integration,
 portable serialization, cancellation, and fallback with simulated OS responses;
 physical biometrics, security keys, and phone handoff require manual device testing.
+
+### SSH public keys
+
+In **Credentials → Add SSH key**, name the key and paste one line from your
+OpenSSH `.pub` file. Each account can register up to 20 keys. Authere accepts
+Ed25519, ECDSA, their OpenSSH security-key variants, and RSA (2048 bits or
+larger). It discards comments and rejects key options. Compare the displayed
+fingerprint with `ssh-keygen -lf ~/.ssh/id_ed25519.pub`. You can copy or remove
+each key independently. Adding or removing a key creates an audit entry.
+
+Registration works without enabling lookup. To enable lookup, generate a
+dedicated token with `openssl rand -hex 32`, set `AUTHERE_SSH_LOOKUP_TOKEN` on
+Authere, and restart it. Lookup stays disabled unless the token has at least
+32 visible ASCII characters without spaces. Share it only with trusted SSH hosts. It
+allows reading any active user's keys. Authere sessions and admin tokens
+cannot perform lookups.
+
+Use `GET /api/ssh/authorized-keys/{username}` over HTTPS. **Users can change
+their own usernames.** For SSH access, map each permitted local account to a
+known Authere username and immutable user ID from **Admin → Users**. Include
+the ID as `user_id` to prevent a different user who claims that name from
+inheriting access. Never map arbitrary local usernames automatically.
+
+For example, put a single `Authorization: Bearer <token>` line in a protected
+file readable only by the lookup service and root. Replace the example account
+and ID with the mapping for the intended user.
+
+```sh
+curl --fail --silent --show-error --max-time 5 \
+  --header @/etc/authere/ssh-lookup.header \
+  'https://auth.example.com/api/ssh/authorized-keys/alice?user_id=019cf45d-10e9-727a-b1a2-362de9330e48'
+```
+
+The response is plain text suitable for an OpenSSH
+[`AuthorizedKeysCommand`](https://man.openbsd.org/sshd_config#AuthorizedKeysCommand)
+helper, one key per line. Matching ignores username case. Unknown, inactive,
+keyless or ID-mismatched users return an empty body. A missing or incorrect
+token returns 401, and disabled lookup returns 404. Removing a key takes
+effect on the next lookup. It does not change local `authorized_keys` files
+or end existing SSH sessions.
 
 ### Forward-auth security and upgrades
 

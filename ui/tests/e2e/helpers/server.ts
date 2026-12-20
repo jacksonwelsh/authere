@@ -21,6 +21,7 @@ export const TEST_KEY_SECRET =
 export const ADMIN_USERNAME = 'e2e_admin';
 export const ADMIN_PASSWORD = 'E2E-Admin-Password-1';
 export const ADMIN_NAME = 'E2E Admin';
+export const TEST_SSH_LOOKUP_TOKEN = 'ssh-lookup-test-token-for-isolated-workers';
 
 export interface WorkerServer {
   baseURL: string;
@@ -104,6 +105,7 @@ export async function startWorkerServer(workerIndex: number, hostname = '127.0.0
     ...process.env,
     DATABASE_URL: databaseUrl,
     AUTHERE_KEY_SECRET: TEST_KEY_SECRET,
+    AUTHERE_SSH_LOOKUP_TOKEN: TEST_SSH_LOOKUP_TOKEN,
     AUTHERE_BIND_ADDR: `127.0.0.1:${port}`,
     AUTHERE_ALLOWED_ORIGINS: baseURL,
     AUTHERE_ORIGIN: baseURL,
