@@ -18,9 +18,9 @@ test.describe('registration', () => {
     });
   });
 
-  test('creates an account and redirects to the account page', async ({ page, appURL }) => {
+  test('preserves signup casing when signing back in with a different case', async ({ page, appURL }) => {
     await page.goto(`${appURL}/register`);
-    await page.getByLabel('Username').fill('newbie');
+    await page.getByLabel('Username').fill('NewBie');
     await page.getByLabel('Full name').fill('New Person');
     await page.getByLabel('Email').fill('newbie@example.com');
     await page.getByLabel('Password', { exact: true }).fill('Newbie-Password-1234');
@@ -28,11 +28,22 @@ test.describe('registration', () => {
     await page.getByRole('button', { name: /create account/i }).click();
 
     await expect(page).toHaveURL(/\/account/);
+    await expect(page.getByLabel('Username')).toHaveValue('NewBie');
+    await page.getByRole('button', { name: /sign out/i }).click();
+    await expect(page).toHaveURL(/\/login/);
+
+    await page.getByLabel('Username').fill('newbie');
+    await page.getByLabel('Password').fill('Newbie-Password-1234');
+    await page.getByRole('button', { name: /^sign in$/i }).click();
+
+    await expect(page).toHaveURL(/\/account/);
+    await expect(page.getByLabel('Username')).toHaveValue('NewBie');
+    await expect(page.getByRole('link', { name: 'NewBie', exact: true })).toBeVisible();
   });
 
-  test('shows "username taken" when reusing an existing username', async ({ page, appURL }) => {
+  test('shows "username taken" even when the casing differs', async ({ page, appURL }) => {
     await page.goto(`${appURL}/register`);
-    await page.getByLabel('Username').fill('e2e_admin');
+    await page.getByLabel('Username').fill('E2E_Admin');
     await page.getByLabel('Full name').fill('Impostor');
     await page.getByLabel('Password', { exact: true }).fill('Anything-1234!!');
     await page.getByLabel('Confirm password').fill('Anything-1234!!');

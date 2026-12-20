@@ -39,6 +39,21 @@ export DATABASE_URL=sqlite:./data.db
 
 `init-admin` refuses to run if an admin already exists. After that, everything is managed through the web UI at <http://localhost:3000>. In debug builds, Swagger lives at `/docs`.
 
+### Usernames
+
+Usernames are case-insensitive for sign-in and uniqueness, including LDAP binds.
+Authere preserves the spelling entered at signup or during a profile edit for display.
+Passwords remain case-sensitive.
+
+Before upgrading, run this query to find usernames that differ only by case.
+Rename any conflicting accounts first. If conflicts remain, startup stops
+and leaves both accounts intact.
+
+```sql
+SELECT group_concat(username) FROM users
+GROUP BY username COLLATE NOCASE HAVING count(*) > 1;
+```
+
 ### Configuration
 
 LDAP, session expiry, and invitations are all configured at runtime through the admin UI. The handful of things that need to be set as env vars:

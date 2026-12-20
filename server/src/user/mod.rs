@@ -144,7 +144,7 @@ impl User {
             User,
             r#"SELECT id as "id: uuid::Uuid", name, username, email,
                       active as "active!: bool", created_at, updated_at
-               FROM users WHERE username = ?"#,
+               FROM users WHERE username = ? COLLATE NOCASE"#,
             username
         )
         .fetch_optional(conn)
@@ -562,6 +562,61 @@ mod tests {
         assert!(loaded.active);
         assert_eq!(loaded.created_at, user.created_at);
         assert_eq!(loaded.updated_at, user.updated_at);
+    }
+
+    #[tokio::test]
+    async fn username_migration_preserves_conflicting_accounts_until_renamed() {
+        use sqlx::{Connection, migrate::Migrate};
+
+        const VERSION: i64 = 202612200002;
+        let mut conn = SqliteConnection::connect("sqlite::memory:").await.unwrap();
+        let migrations = sqlx::migrate!("../migrations");
+        conn.ensure_migrations_table().await.unwrap();
+        for migration in migrations.iter().take_while(|m| m.version < VERSION) {
+            conn.apply(migration).await.unwrap();
+        }
+
+        let alice = User::new("Alice".into(), "Alice".into(), None);
+        let mut other = User::new("ALICE".into(), "Another Alice".into(), None);
+        alice.save(&mut conn).await.unwrap();
+        other.save(&mut conn).await.unwrap();
+
+        assert!(migrations.run(&mut conn).await.is_err());
+        let applied = conn.list_applied_migrations().await.unwrap();
+        assert!(!applied.iter().any(|m| m.version == VERSION));
+        assert_eq!(User::get(alice.id, &mut conn).await.unwrap().unwrap().username, "Alice");
+        assert_eq!(User::get(other.id, &mut conn).await.unwrap().unwrap().username, "ALICE");
+
+        other.update(None, None, Some("Alice2".into()), &mut conn).await.unwrap();
+        migrations.run(&mut conn).await.unwrap();
+        let found = User::get_by_username("alice", &mut conn).await.unwrap().unwrap();
+        assert_eq!(found.id, alice.id);
+    }
+
+    #[tokio::test]
+    async fn usernames_are_unique_ignoring_case_on_create_and_update() {
+        let pool = in_memory_pool().await;
+        let mut conn = pool.acquire().await.unwrap();
+        let mut alice = User::new("Alice".into(), "Alice".into(), None);
+        alice.save(&mut conn).await.unwrap();
+
+        let duplicate = User::new("ALICE".into(), "Another Alice".into(), None);
+        assert!(matches!(
+            duplicate.save(&mut conn).await,
+            Err(AppError::UniqueError(_))
+        ));
+
+        let mut bob = User::new("bob".into(), "Bob".into(), None);
+        bob.save(&mut conn).await.unwrap();
+        assert!(matches!(
+            bob.update(None, None, Some("alice".into()), &mut conn).await,
+            Err(AppError::UniqueError(_))
+        ));
+
+        alice.update(None, None, Some("AlIce".into()), &mut conn).await.unwrap();
+        let found = User::get_by_username("alice", &mut conn).await.unwrap().unwrap();
+        assert_eq!(found.id, alice.id);
+        assert_eq!(found.username, "AlIce");
     }
 
     #[tokio::test]

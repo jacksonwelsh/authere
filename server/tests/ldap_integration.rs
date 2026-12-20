@@ -380,7 +380,7 @@ async fn primary_and_app_non_totp_user_can_use_primary() {
     let fx = start_server(LdapPasswordMode::PrimaryAndApp).await;
     let mut ldap = connect(fx.addr).await;
     let res = ldap
-        .simple_bind(&user_dn("alice"), ALICE_PASSWORD)
+        .simple_bind(&user_dn("ALiCe"), ALICE_PASSWORD)
         .await
         .unwrap();
     assert_eq!(res.rc, 0, "alice primary password must work in primary_and_app");
