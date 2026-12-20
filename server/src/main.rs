@@ -238,6 +238,9 @@ async fn run() -> Result<bool, AppError> {
     };
 
     let shutdown_handle = state.shutdown.clone();
+    let authorization_token = ssh_keys::AuthorizationToken::new(
+        env::var("AUTHERE_SSH_AUTHORIZATION_TOKEN").ok().as_deref(),
+    );
     let lookup_token =
         ssh_keys::LookupToken::new(env::var("AUTHERE_SSH_LOOKUP_TOKEN").ok().as_deref());
 
@@ -285,7 +288,7 @@ async fn run() -> Result<bool, AppError> {
         .routes(routes!(user::change_my_password))
         .routes(routes!(ssh_keys::list_ssh_keys, ssh_keys::add_ssh_key))
         .routes(routes!(ssh_keys::delete_ssh_key))
-        .routes(routes!(ssh_keys::authorized_keys))
+        .merge(ssh_keys::service_routes(lookup_token, authorization_token))
         .routes(routes!(user::admin_change_user_password))
         .routes(routes!(password_reset::create_link))
         .routes(routes!(password_reset::reset_password))
@@ -376,7 +379,6 @@ async fn run() -> Result<bool, AppError> {
         .on_response(tower_http::trace::DefaultOnResponse::new().level(tracing::Level::INFO));
 
     let router = router
-        .layer(axum::Extension(lookup_token))
         .layer(axum::middleware::from_fn_with_state(
             browser_security,
             authere_server::browser_security::protect_browser_requests,

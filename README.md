@@ -60,6 +60,7 @@ GROUP BY username COLLATE NOCASE HAVING count(*) > 1;
 LDAP, session expiry, and invitations are all configured at runtime through the admin UI. The handful of things that need to be set as env vars:
 
 - `AUTHERE_KEY_SECRET`: 32 hex bytes, used to encrypt the JWT signing key at rest
+- `AUTHERE_SSH_AUTHORIZATION_TOKEN`: optional service token for matching offered SSH keys and returning current roles.
 - `AUTHERE_SSH_LOOKUP_TOKEN`: optional shared secret for SSH key lookup. Leave unset to disable lookup.
 - `DATABASE_URL`: SQLite connection string (default `sqlite:./data.db`)
 - `AUTHERE_BIND_ADDR`: listen address (default `0.0.0.0:3000`)
@@ -171,6 +172,21 @@ keyless or ID-mismatched users return an empty body. A missing or incorrect
 token returns 401, and disabled lookup returns 404. Removing a key takes
 effect on the next lookup. It does not change local `authorized_keys` files
 or end existing SSH sessions.
+
+### SSH service authorization
+
+For an SSH service that needs current roles, set `AUTHERE_SSH_AUTHORIZATION_TOKEN`
+to a separate random secret (at least 32 visible ASCII characters without spaces).
+Leave it unset to disable this endpoint. The authorized-keys lookup token is
+independent and can stay disabled.
+
+Send an HTTPS `POST /api/ssh/authorize` with the service token as a Bearer
+credential and a JSON object containing `username` and `public_key` (OpenSSH
+format). A matching key on an active account returns `user_id`, the canonical
+`username` and a `roles` array. Only trust a successful response. The service
+must verify the SSH signature itself, use the immutable ID for persistent
+account identity and check authorization on every new login. Key removal and
+role changes do not disconnect existing sessions.
 
 ### Forward-auth security and upgrades
 

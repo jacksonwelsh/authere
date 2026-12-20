@@ -184,12 +184,16 @@ pub struct LookupToken(Option<[u8; 32]>);
 
 impl LookupToken {
     pub fn new(token: Option<&str>) -> Self {
+        Self::from_setting(token, "AUTHERE_SSH_LOOKUP_TOKEN")
+    }
+
+    fn from_setting(token: Option<&str>, setting: &str) -> Self {
         let Some(token) = token else {
             return Self(None);
         };
         if token.len() < 32 || !token.bytes().all(|b| b.is_ascii_graphic()) {
             tracing::warn!(
-                "SSH lookup disabled: AUTHERE_SSH_LOOKUP_TOKEN needs at least 32 visible ASCII characters without spaces"
+                "SSH integration disabled: {setting} needs at least 32 visible ASCII characters without spaces"
             );
             return Self(None);
         }
@@ -208,6 +212,89 @@ impl LookupToken {
         }
         Ok(())
     }
+}
+
+/// A separate credential from the one that can enumerate users' keys.
+#[derive(Clone)]
+pub struct AuthorizationToken(LookupToken);
+
+impl AuthorizationToken {
+    pub fn new(token: Option<&str>) -> Self {
+        Self(LookupToken::from_setting(token, "AUTHERE_SSH_AUTHORIZATION_TOKEN"))
+    }
+}
+
+pub fn service_routes(
+    lookup: LookupToken,
+    authorization: AuthorizationToken,
+) -> utoipa_axum::router::OpenApiRouter<AppState> {
+    use utoipa_axum::{router::OpenApiRouter, routes};
+    OpenApiRouter::new()
+        .routes(routes!(authorized_keys))
+        .routes(routes!(authorize_key))
+        .layer(axum::extract::DefaultBodyLimit::max(16 * 1024))
+        .layer(Extension(lookup))
+        .layer(Extension(authorization))
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct KeyOffer {
+    pub username: String,
+    pub public_key: String,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct KeyOwner {
+    pub user_id: Uuid,
+    pub username: String,
+    pub roles: Vec<String>,
+}
+
+/// Check a key offer for a trusted SSH service. The SSH server must still
+/// verify the signature and enforce its own access policy.
+#[utoipa::path(
+    post, path = "/api/ssh/authorize", tag = "ssh_keys", request_body = KeyOffer,
+    responses(
+        (status = 200, description = "Active owner and current roles", body = KeyOwner),
+        (status = 400, description = "Malformed or oversized key offer"),
+        (status = 401, description = "SSH authorization token required"),
+        (status = 403, description = "Key not authorized"),
+        (status = 404, description = "SSH authorization disabled")
+    )
+)]
+pub async fn authorize_key(
+    State(state): State<AppState>,
+    Extension(token): Extension<AuthorizationToken>,
+    request: axum::extract::Request,
+) -> Result<Json<KeyOwner>, AppError> {
+    use axum::extract::FromRequest;
+    token.0.authorize(request.headers())?;
+    let Json(offer) = Json::<KeyOffer>::from_request(request, &state)
+        .await
+        .map_err(|_| AppError::InputError(vec!["Invalid SSH key offer".into()]))?;
+    crate::user::User::validate_username(&offer.username).map_err(|_| AppError::Forbidden)?;
+    let (key, _) = parse_key(&offer.public_key).map_err(|_| AppError::Forbidden)?;
+
+    // One snapshot ties the key, active account, canonical name and roles together.
+    let rows: Vec<(Uuid, String, Option<String>)> = sqlx::query_as(
+        "SELECT u.id, u.username, r.name
+         FROM users u JOIN ssh_keys k ON k.user_id = u.id
+         LEFT JOIN user_roles ur ON ur.user_id = u.id
+         LEFT JOIN roles r ON r.id = ur.role_id
+         WHERE u.active = 1 AND u.username = ? COLLATE NOCASE AND k.public_key = ?
+         ORDER BY r.name",
+    )
+    .bind(offer.username)
+    .bind(key)
+    .fetch_all(&state.db_pool)
+    .await?;
+    let (id, username, _) = rows.first().ok_or(AppError::Forbidden)?;
+    Ok(Json(KeyOwner {
+        user_id: *id,
+        username: username.clone(),
+        roles: rows.into_iter().filter_map(|(_, _, role)| role).collect(),
+    }))
 }
 
 #[derive(Deserialize)]
