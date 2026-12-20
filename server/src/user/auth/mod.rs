@@ -129,13 +129,16 @@ impl Authenticator {
         let AuthenticationScheme::Password(hash) = new_auth.scheme else {
             return Err(AppError::InternalError("Unexpected scheme".into()));
         };
-        sqlx::query!(
+        let updated = sqlx::query!(
             "UPDATE authenticators SET value = ? WHERE owner_id = ? AND type = 'password'",
             hash,
             user_id
         )
         .execute(conn)
         .await?;
+        if updated.rows_affected() == 0 {
+            return Err(AppError::NotFound);
+        }
         Ok(())
     }
 

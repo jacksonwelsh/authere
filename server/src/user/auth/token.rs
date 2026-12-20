@@ -701,6 +701,10 @@ pub async fn sweep_expired_sessions(conn: &mut SqliteConnection) -> Result<(), A
         .await?;
     sqlx::query("DELETE FROM forward_handoffs WHERE expires_at <= ?")
         .bind(now)
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query("DELETE FROM password_reset_links WHERE expires_at <= ?")
+        .bind(now)
         .execute(conn)
         .await?;
     Ok(())
@@ -751,7 +755,7 @@ pub async fn revoke_all_user_tokens(
     Ok(())
 }
 
-fn hash_token(token: &str) -> String {
+pub(crate) fn hash_token(token: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(token.as_bytes());
     hex::encode(hasher.finalize())

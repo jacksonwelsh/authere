@@ -4,6 +4,7 @@ pub mod application;
 pub mod auth;
 pub mod oauth;
 pub mod passkeys;
+pub mod password_reset;
 pub mod registration;
 pub mod role;
 pub mod totp;

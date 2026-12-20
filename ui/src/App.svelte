@@ -7,6 +7,7 @@
 
   import Login from './routes/Login.svelte';
   import Register from './routes/Register.svelte';
+  import ResetPassword from './routes/ResetPassword.svelte';
   import Account from './routes/Account.svelte';
   import Credentials from './routes/Credentials.svelte';
   import Users from './routes/admin/Users.svelte';
@@ -16,7 +17,7 @@
   import Settings from './routes/admin/Settings.svelte';
   import Invitations from './routes/admin/Invitations.svelte';
 
-  type Page = 'login' | 'register' | 'users' | 'roles' | 'applications' | 'audit' | 'settings' | 'invitations' | 'account' | 'credentials';
+  type Page = 'login' | 'register' | 'reset-password' | 'users' | 'roles' | 'applications' | 'audit' | 'settings' | 'invitations' | 'account' | 'credentials';
 
   let me = $state<Me | null>(null);
   let ready = $state(false);
@@ -31,6 +32,7 @@
     if (p.startsWith('/admin/invitations'))  return 'invitations';
     if (p.startsWith('/admin'))              return 'users';
     if (p.startsWith('/register'))           return 'register';
+    if (p === '/reset-password')             return 'reset-password';
     if (p.startsWith('/account'))            return 'account';
     if (p.startsWith('/credentials'))        return 'credentials';
     return 'login';
@@ -50,7 +52,7 @@
       return;
     }
 
-    const publicPages: Page[] = ['login', 'register'];
+    const publicPages: Page[] = ['login', 'register', 'reset-password'];
     if (!publicPages.includes(page)) {
       try {
         me = await getMe();
@@ -80,6 +82,8 @@
     <Login />
   {:else if page === 'register'}
     <Register />
+  {:else if page === 'reset-password'}
+    <ResetPassword />
   {:else}
     <Shell activePage={page} username={me?.username ?? ''} roles={me?.roles ?? []}>
       {#if page === 'users'}

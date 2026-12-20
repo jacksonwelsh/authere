@@ -61,7 +61,7 @@ LDAP, session expiry, and invitations are all configured at runtime through the 
 - `AUTHERE_KEY_SECRET`: 32 hex bytes, used to encrypt the JWT signing key at rest
 - `DATABASE_URL`: SQLite connection string (default `sqlite:./data.db`)
 - `AUTHERE_BIND_ADDR`: listen address (default `0.0.0.0:3000`)
-- `AUTHERE_ORIGIN`: public URL, used for forward-auth redirects, the OIDC issuer, and passkey origin/RP validation
+- `AUTHERE_ORIGIN`: public URL, used for password reset links, forward-auth redirects, the OIDC issuer, and passkey origin/RP validation
 - `AUTHERE_ALLOWED_ORIGINS`: comma-separated CORS allowlist for browser API clients
 - `AUTHERE_TRUSTED_PROXIES`: comma-separated IP addresses of the reverse proxies allowed to supply client IPs for rate limiting and audit logs
 - `AUTHERE_SWAGGER_ENABLED`: set to anything to expose `/docs` in release builds
@@ -69,6 +69,19 @@ LDAP, session expiry, and invitations are all configured at runtime through the 
 `AUTHERE_ALLOWED_ORIGINS` grants access to the authenticated Authere API. Only list
 browser front ends you trust with account administration; a protected application's
 origin does not need to be added for normal forward auth or server-side OIDC.
+
+### Password reset links
+
+In **Admin → Users**, select **Password** beside the user, then **Generate reset link**.
+Copy the link before closing the dialog and share it privately with the user.
+Authere does not send email. Set `AUTHERE_ORIGIN` to the public HTTPS origin so
+recipients can open the link.
+
+The link expires after 30 minutes. Generating another link or changing the
+password invalidates it. Opening the link leaves it usable until the user
+successfully sets a password. That signs them out of all Authere sessions.
+They then sign in normally, including TOTP if enabled. Passkeys and app
+passwords stay in place.
 
 ### Sessions
 

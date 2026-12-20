@@ -90,6 +90,7 @@ async function tryRefresh(): Promise<boolean> {
 function isAuthPath(path: string): boolean {
   return (
     path.startsWith('/api/auth/login') ||
+    path === '/api/auth/reset-password' ||
     path.startsWith('/api/auth/passkeys/') ||
     path.startsWith('/api/auth/browser-refresh') ||
     path.startsWith('/api/auth/browser-logout') ||
@@ -140,6 +141,17 @@ export const changeMyPassword = (data: { current_password: string; new_password:
   request<void>('/api/me/password', { method: 'PATCH', body: JSON.stringify(data) });
 export const adminChangePassword = (userId: string, data: { new_password: string }) =>
   request<void>(`/api/user/${userId}/password`, { method: 'PUT', body: JSON.stringify(data) });
+export interface PasswordResetLink {
+  url: string;
+  expires_at: number;
+}
+export const createPasswordResetLink = (userId: string) =>
+  request<PasswordResetLink>(`/api/user/${userId}/password-reset-link`, { method: 'POST' });
+export const resetPassword = (token: string, newPassword: string) =>
+  request<void>('/api/auth/reset-password', {
+    method: 'POST',
+    body: JSON.stringify({ token, new_password: newPassword }),
+  });
 export const createUser = (data: { username: string; name: string; email: string; password: string }) =>
   request<User>('/api/user', { method: 'POST', body: JSON.stringify(data) });
 

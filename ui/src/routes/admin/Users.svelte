@@ -9,6 +9,8 @@
     assignRole,
     removeRole,
     adminChangePassword,
+    createPasswordResetLink,
+    type PasswordResetLink,
     listUserAppPasswords,
     deleteUserAppPassword,
     type User,
@@ -141,6 +143,41 @@
   let adminNewPassword = $state('');
   let adminConfirmPassword = $state('');
   let changingPassword = $state(false);
+  let generatingLink = $state(false);
+  let resetLink = $state<PasswordResetLink | null>(null);
+
+  function closePasswordDialog() {
+    changePasswordUser = null;
+    resetLink = null;
+    adminNewPassword = adminConfirmPassword = '';
+  }
+
+  async function generateLink() {
+    if (!changePasswordUser || generatingLink || changingPassword) return;
+    const user = changePasswordUser;
+    generatingLink = true;
+    try {
+      const link = await createPasswordResetLink(user.id);
+      if (changePasswordUser === user) {
+        resetLink = link;
+        adminNewPassword = adminConfirmPassword = '';
+      }
+    } catch {
+      toasts.error('Could not generate a password reset link.');
+    } finally {
+      generatingLink = false;
+    }
+  }
+
+  async function copyLink() {
+    if (!resetLink) return;
+    try {
+      await navigator.clipboard.writeText(resetLink.url);
+      toasts.success('Reset link copied.');
+    } catch {
+      toasts.error('Select the link and copy it manually.');
+    }
+  }
 
   const adminPasswordLengthError = $derived(
     adminNewPassword.length > 0 && adminNewPassword.length < 12
@@ -154,21 +191,27 @@
   );
   const canChangePassword = $derived(
     !!adminNewPassword && !!adminConfirmPassword &&
-    !adminPasswordLengthError && !adminPasswordConfirmError && !changingPassword
+    !adminPasswordLengthError && !adminPasswordConfirmError && !changingPassword && !generatingLink
   );
 
   function openChangePassword(user: User) {
     changePasswordUser = user;
+    resetLink = null;
     adminNewPassword = '';
     adminConfirmPassword = '';
   }
 
+  function submitPasswordOnEnter(event: KeyboardEvent) {
+    if (event.key === 'Enter') handleChangePassword();
+  }
+
   async function handleChangePassword() {
     if (!canChangePassword || !changePasswordUser) return;
+    const user = changePasswordUser;
     changingPassword = true;
     try {
-      await adminChangePassword(changePasswordUser.id, { new_password: adminNewPassword });
-      changePasswordUser = null;
+      await adminChangePassword(user.id, { new_password: adminNewPassword });
+      if (changePasswordUser === user) closePasswordDialog();
       toasts.success('Password changed and all sessions revoked.');
     } catch (err: any) {
       toasts.error(`Failed to change password: ${err.message}`);
@@ -373,36 +416,67 @@
 
 <!-- Change password modal -->
 {#if changePasswordUser}
-  <Modal title="Change password — {changePasswordUser.name}" onclose={() => changePasswordUser = null}>
-    <div
-      class="modal-form"
-      onkeydown={(e) => { if (e.key === 'Enter' && canChangePassword) handleChangePassword(); }}
-    >
-      <Input
-        label="New password"
-        type="password"
-        bind:value={adminNewPassword}
-        placeholder="Min. 12 characters"
-        error={adminPasswordLengthError}
-      />
-      <Input
-        label="Confirm new password"
-        type="password"
-        bind:value={adminConfirmPassword}
-        placeholder="••••••••••••"
-        error={adminPasswordConfirmError}
-      />
-    </div>
+  <Modal title="Password — {changePasswordUser.username}" onclose={closePasswordDialog}>
+    {#if resetLink}
+      <div class="modal-form">
+        <p class="au-small">
+          Share this single-use link privately with {changePasswordUser.username}.
+          It expires at {new Date(resetLink.expires_at * 1000).toLocaleTimeString()}.
+        </p>
+        <input class="reset-url au-code-sm" aria-label="Password reset link" readonly
+          value={resetLink.url} onfocus={(event) => event.currentTarget.select()} />
+        <p class="au-micro au-fg-3">You won’t be able to view this link again after closing.</p>
+      </div>
+    {:else}
+      <div class="reset-option">
+        <Button variant="primary" onclick={generateLink} loading={generatingLink}
+          disabled={generatingLink || changingPassword}>
+          <i class="ph ph-link" aria-hidden="true"></i> Generate reset link
+        </Button>
+        <p class="au-small au-fg-3">
+          Let the user choose a password. The link works once, expires in 30 minutes
+          and replaces any previous link.
+        </p>
+      </div>
+      <p class="au-small au-fg-2 direct-label">Or set a password directly</p>
+      <div class="modal-form">
+        <Input
+          label="New password"
+          type="password"
+          bind:value={adminNewPassword}
+          onkeydown={submitPasswordOnEnter}
+          autocomplete="new-password"
+          placeholder="Min. 12 characters"
+          error={adminPasswordLengthError}
+        />
+        <Input
+          label="Confirm new password"
+          type="password"
+          bind:value={adminConfirmPassword}
+          onkeydown={submitPasswordOnEnter}
+          autocomplete="new-password"
+          placeholder="••••••••••••"
+          error={adminPasswordConfirmError}
+        />
+      </div>
+    {/if}
     {#snippet actions()}
-      <Button variant="secondary" onclick={() => changePasswordUser = null}>Cancel</Button>
-      <Button
-        variant="primary"
-        loading={changingPassword}
-        disabled={!canChangePassword}
-        onclick={handleChangePassword}
-      >
-        Set password
-      </Button>
+      {#if resetLink}
+        <Button onclick={closePasswordDialog}>Done</Button>
+        <Button variant="primary" onclick={copyLink}>
+          <i class="ph ph-copy" aria-hidden="true"></i> Copy link
+        </Button>
+      {:else}
+        <Button variant="secondary" onclick={closePasswordDialog}>Cancel</Button>
+        <Button
+          variant="primary"
+          loading={changingPassword}
+          disabled={!canChangePassword}
+          onclick={handleChangePassword}
+        >
+          Set password
+        </Button>
+      {/if}
     {/snippet}
   </Modal>
 {/if}
@@ -457,6 +531,24 @@
 
 
   .modal-form { display: flex; flex-direction: column; gap: var(--sp-3); }
+
+  .reset-option {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--sp-2);
+    padding-bottom: var(--sp-4);
+    border-bottom: 1px solid var(--border-1);
+  }
+  .direct-label { margin: var(--sp-4) 0 var(--sp-3); }
+  .reset-url {
+    width: 100%;
+    padding: var(--sp-3);
+    color: var(--fg-1);
+    background: var(--bg-1);
+    border: 1px solid var(--border-1);
+    border-radius: var(--radius);
+  }
 
   .roles-list { display: flex; flex-direction: column; gap: 2px; }
 

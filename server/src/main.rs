@@ -233,7 +233,8 @@ async fn run() -> Result<bool, AppError> {
     }
 
     use authere_server::handlers::{
-        admin, app_passwords, application, auth, oauth, passkeys, registration, role, totp, user,
+        admin, app_passwords, application, auth, oauth, passkeys, password_reset, registration, role,
+        totp, user,
     };
 
     let shutdown_handle = state.shutdown.clone();
@@ -281,6 +282,8 @@ async fn run() -> Result<bool, AppError> {
         .routes(routes!(user::get_me, user::update_me))
         .routes(routes!(user::change_my_password))
         .routes(routes!(user::admin_change_user_password))
+        .routes(routes!(password_reset::create_link))
+        .routes(routes!(password_reset::reset_password))
         .routes(routes!(admin::get_audit_log))
         .routes(routes!(admin::get_audit_event_types))
         .routes(routes!(admin::export_audit_log))
@@ -328,6 +331,7 @@ async fn run() -> Result<bool, AppError> {
         )
         .route("/", axum::routing::get(static_files::serve_spa))
         .route("/login", axum::routing::get(static_files::serve_spa))
+        .route("/reset-password", axum::routing::get(static_files::serve_spa))
         .route("/admin", axum::routing::get(static_files::serve_spa))
         .route(
             "/admin/{*path}",
