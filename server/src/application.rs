@@ -450,6 +450,21 @@ impl Application {
             self.oidc_post_logout_redirect_uris = uris;
         }
 
+        // Updates must preserve the same redirect and host policy enforced at creation.
+        // Validate the full candidate before any database write.
+        Self::validate_input(&CreateApplicationInput {
+            name: self.name.clone(),
+            slug: self.slug.clone(),
+            app_type: Some(self.app_type),
+            host_pattern: self.host_pattern.clone(),
+            path_prefix: self.path_prefix.clone(),
+            required_roles: Some(self.required_roles.clone()),
+            enabled: Some(self.enabled),
+            oidc_redirect_uris: Some(self.oidc_redirect_uris.clone()),
+            oidc_post_logout_redirect_uris: Some(self.oidc_post_logout_redirect_uris.clone()),
+            oidc_confidential: Some(self.oidc_confidential),
+        })?;
+
         self.updated_at = current_timestamp();
 
         let roles_json = serde_json::to_string(&self.required_roles)
@@ -852,6 +867,50 @@ mod tests {
             oidc_confidential: None,
         };
         assert!(Application::validate_input(&input).is_err());
+    }
+
+    #[tokio::test]
+    async fn update_rejects_unsafe_oidc_redirects() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::migrate!("../migrations").run(&pool).await.unwrap();
+        let mut conn = pool.acquire().await.unwrap();
+        let (mut app, _) = Application::new_oidc(CreateApplicationInput {
+            name: "RP".into(),
+            slug: "rp".into(),
+            app_type: Some(AppType::Oidc),
+            host_pattern: None,
+            path_prefix: None,
+            required_roles: None,
+            enabled: None,
+            oidc_redirect_uris: Some(vec!["https://app.example.com/cb".into()]),
+            oidc_post_logout_redirect_uris: None,
+            oidc_confidential: None,
+        });
+        app.save(&mut conn).await.unwrap();
+        for update in [
+            UpdateApplicationInput {
+                name: None, host_pattern: None, path_prefix: None,
+                required_roles: None, enabled: None,
+                oidc_redirect_uris: Some(vec!["http://remote.example.com/cb".into()]),
+                oidc_post_logout_redirect_uris: None,
+            },
+            UpdateApplicationInput {
+                name: None, host_pattern: None, path_prefix: None,
+                required_roles: None, enabled: None,
+                oidc_redirect_uris: None,
+                oidc_post_logout_redirect_uris: Some(vec!["https://app.example.com/out#fragment".into()]),
+            },
+        ] {
+            app = Application::get(app.id, &mut conn).await.unwrap().unwrap();
+            assert!(matches!(app.update(update, &mut conn).await, Err(AppError::InputError(_))));
+            let stored = Application::get(app.id, &mut conn).await.unwrap().unwrap();
+            assert_eq!(stored.oidc_redirect_uris, vec!["https://app.example.com/cb"]);
+            assert!(stored.oidc_post_logout_redirect_uris.is_empty());
+        }
     }
 
     #[test]
