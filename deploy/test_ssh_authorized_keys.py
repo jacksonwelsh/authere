@@ -3,6 +3,7 @@ import json
 import unittest
 from contextlib import redirect_stdout, redirect_stderr
 from email.message import Message
+from types import SimpleNamespace
 from unittest.mock import mock_open, patch
 
 import ssh_authorized_keys as helper
@@ -51,6 +52,25 @@ class SshHelperTests(unittest.TestCase):
         self.assertEqual(self.run_helper(self.args, self.config), (1, ""))
         self.https.side_effect = TimeoutError()
         self.assertEqual(self.run_helper(self.args, self.config), (1, ""))
+
+    def test_allowlist_is_checked_against_the_live_account_for_every_offer(self):
+        config = dict(self.config, auto_accounts={"deploy": 1003, "root": 1003})
+        local = SimpleNamespace(pw_name="deploy", pw_uid=1003, pw_gid=1003)
+        with patch.object(helper.pwd, "getpwnam", return_value=local) as lookup:
+            def assertion():
+                self.run_helper(self.args, config)
+                return json.loads(self.https.return_value.request.call_args.kwargs["body"]).get("auto_mapping")
+            self.assertEqual(assertion(), "ssh_allowlisted")
+            self.assertFalse(helper.allowlisted(config, "root"))
+            self.assertFalse(helper.allowlisted(config, "DEPLOY"))
+            local.pw_uid = 0
+            self.assertIsNone(assertion())
+            local.pw_uid = 1004
+            self.assertIsNone(assertion())
+            local.pw_uid, local.pw_gid = 1003, 0
+            self.assertIsNone(assertion())
+            lookup.side_effect = KeyError
+            self.assertIsNone(assertion())
 
     def test_plaintext_and_injected_lines_are_rejected_before_connecting(self):
         self.assertEqual(self.run_helper(self.args, dict(self.config, origin="http://auth.example.com")), (1, ""))

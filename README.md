@@ -145,14 +145,57 @@ each key independently. Adding or removing a key creates an audit entry.
 
 Create one **SSH server** per host in **Admin → Applications**. Copy its token
 when prompted. In **Config**, select an Authere user and enter the exact local
-account name, for example `deploy`. The local account must already exist. No
-mappings means no access. If you select required roles, the mapped user must
+account name, for example `deploy`. OpenSSH requires an existing local account.
+Mapping is manual by default. If you select required roles, the mapped user must
 also have at least one of them.
 
 Mappings use the immutable Authere user ID. Changing your Authere username
 does not grant access to a matching local account. Several users can share a
 local account with distinct keys. If the same key matches multiple active
 users mapped to that account, Authere denies the offer.
+
+#### Optional automatic mapping
+
+In **Config → Automatic mapping**, choose the host type and save the policy.
+Both Authere and the host must opt in. With an eligible key, the first approved
+offer can create a mapping before SSH verifies the signature. Authere checks
+the user's active status, key, current roles and the host's approval on every
+offer. Turning the policy off pauses automatic grants. Manual grants still work.
+
+First use requires an exact match to the original Authere username, starting
+with an ASCII letter. Sensitive names such as `root` are excluded. Authere
+reserves known names case-insensitively across renames and deletions. It also
+remembers mapped accounts and users per server after removal. At upgrade,
+Authere imports known names and removals from audit records and excludes
+modified legacy profiles from automatic enrollment. Older history can be
+incomplete, so hosts must protect their own existing names.
+
+To restore a removed login or approve an existing folder, verify the owner,
+then use **Config → Account mappings → Add mapping** with the exact login.
+This grants access only to that user ID and keeps the name reserved.
+
+**OpenSSH** requires a host-managed allowlist in `/etc/authere/ssh.json`.
+Add an `auto_accounts` object, for example `{"alice":1001}`, to the existing
+configuration. Check the Authere identity first and pin the exact local login
+and numeric UID. Never pre-authorize unclaimed names, privileged or service
+accounts. The helper checks the local account on every login, requires a
+matching UID in 1000–60000 and excludes primary GID 0. Removing the entry
+disables automatic access. Use manual mappings for shared accounts.
+
+**SFTP** is for virtual accounts only. The trusted host adapter checks OS
+and virtual accounts, reserved names and directory entries including case
+variants and symlinks. It sends `auto_mapping` in the key offer as follows.
+
+| Host check | Value | Effect |
+| --- | --- | --- |
+| OpenSSH allowlist and UID match | `ssh_allowlisted` | Use or create an OpenSSH mapping |
+| Vacant virtual login and folder | `sftp_vacant` | Use or create an SFTP mapping |
+| Occupied folder | `sftp_existing` | Use an existing mapping only |
+| Protected login or failed check | Omit | Use manual mappings only |
+
+The adapter must derive this field locally. Never forward a client's assertion.
+Admin API clients can use `PUT /api/applications/{id}/ssh` with
+`{"auto_mapping":"off"}`, `"ssh"` or `"sftp"` as the policy value.
 
 #### OpenSSH setup
 
@@ -207,7 +250,7 @@ disable that credential. Only a hash is stored. Update the host's configuration
 after rotation. Disabling the application, removing a mapping or key, or
 losing a required role takes effect on the next check. The former shared
 `AUTHERE_SSH_AUTHORIZATION_TOKEN` is no longer accepted. Existing integrations
-need a server token and explicit mappings.
+need a server token and a mapping policy.
 
 #### Optional directory lookup
 

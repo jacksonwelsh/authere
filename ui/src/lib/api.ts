@@ -41,13 +41,17 @@ export interface CreateApplicationResponse extends Application {
   ssh_token?: string;
 }
 
+export type AutoMapping = 'off' | 'ssh' | 'sftp';
+
 export interface SshMapping {
+  source: 'manual' | 'ssh' | 'sftp';
   id: string;
   account: string;
   user_id: string;
 }
 
 export interface SshSettings {
+  auto_mapping: AutoMapping;
   token_active: boolean;
   mappings: SshMapping[];
 }
@@ -201,6 +205,8 @@ export const updateApplication = (id: string, data: Partial<Application>) =>
   request<Application>(`/api/applications/${id}`, { method: 'PUT', body: JSON.stringify(data) });
 const sshUrl = (id: string) => `/api/applications/${id}/ssh`;
 export const getSshSettings = (id: string) => request<SshSettings>(sshUrl(id));
+export const setSshPolicy = (id: string, auto_mapping: AutoMapping) =>
+  request<void>(sshUrl(id), { method: 'PUT', body: JSON.stringify({ auto_mapping }) });
 export const rotateSshToken = (id: string) =>
   request<{ ssh_token: string }>(`${sshUrl(id)}/token`, { method: 'POST' });
 export const revokeSshToken = (id: string) =>

@@ -158,3 +158,48 @@ test('SSH admin maps a local account, applies roles and manages one-time tokens'
   await expect(row).toHaveCount(0);
   expect((await offer(third)).status()).toBe(401);
 });
+
+test('automatic mapping needs a host check and stays revoked after removal', async ({
+  adminPage: page, adminRequest, request, appURL,
+}) => {
+  const user = await createUser(adminRequest, appURL, {
+    username: 'Uploader', name: 'Uploader', email: 'uploader@example.org', password: 'Initial-Password-2!',
+  });
+  const login = await request.post(`${appURL}/api/login`, {
+    data: { username: user.username, password: 'Initial-Password-2!' }, failOnStatusCode: true,
+  });
+  const headers = { Authorization: `Bearer ${(await login.json()).access_token}` };
+  await request.post(`${appURL}/api/me/ssh-keys`, {
+    headers, data: { name: 'Laptop', public_key: ed25519 }, failOnStatusCode: true,
+  });
+  const host = await (await adminRequest.post('/api/applications', {
+    data: { app_type: 'ssh', slug: 'sftp', name: 'Uploads' }, failOnStatusCode: true,
+  })).json();
+  const config = `/api/applications/${host.id}/ssh`;
+  expect((await request.put(appURL + config, { headers, data: { auto_mapping: 'sftp' } })).status()).toBe(403);
+  const offer = async (auto_mapping?: string) => (await request.post(`${appURL}/api/ssh/authorize`, {
+    headers: { Authorization: `Bearer ${host.ssh_token}` },
+    data: { username: user.username, public_key: ed25519, auto_mapping },
+  })).status();
+  await page.goto(`${appURL}/admin/applications`);
+  const open = page.getByRole('row').filter({ hasText: 'Uploads' }).getByRole('button', { name: 'Config' });
+  await open.click();
+  const modal = page.getByRole('dialog');
+  const mode = modal.getByLabel('Automatic mapping');
+  await expect(mode).toHaveValue('off');
+  expect(await offer('sftp_vacant')).toBe(403);
+  await mode.selectOption('sftp');
+  await modal.getByRole('button', { name: 'Save mapping policy' }).click();
+  await expect(modal).toContainText('Eligible accounts');
+  expect(await offer('sftp_existing')).toBe(403);
+  expect(await offer('sftp_vacant')).toBe(200);
+  expect(await offer()).toBe(403);
+  await modal.getByRole('button', { name: 'Close' }).last().click();
+  await open.click();
+  await expect(mode).toHaveValue('sftp');
+  await expect(modal).toContainText('Uploader → Uploader · Automatic');
+  await modal.getByRole('button', { name: 'Remove', exact: true }).click();
+  await modal.getByRole('button', { name: 'Remove mapping' }).click();
+  await expect(modal).toContainText('No mappings yet');
+  expect(await offer('sftp_vacant')).toBe(403);
+});

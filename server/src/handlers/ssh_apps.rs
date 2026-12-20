@@ -20,6 +20,7 @@ use crate::{
 
 #[derive(Serialize, ToSchema, sqlx::FromRow)]
 pub struct Mapping {
+    pub source: String,
     pub id: Uuid,
     pub account: String,
     pub user_id: Uuid,
@@ -34,6 +35,7 @@ pub struct NewMapping {
 
 #[derive(Serialize, ToSchema)]
 pub struct SshSettings {
+    pub auto_mapping: AutoMapping,
     pub token_active: bool,
     pub mappings: Vec<Mapping>,
 }
@@ -54,21 +56,71 @@ pub async fn settings(
     Path(id): Path<Uuid>,
 ) -> Result<Json<SshSettings>, AppError> {
     let mut tx = state.db_pool.begin().await?;
-    let token_active = sqlx::query_scalar(
-        "SELECT ssh_token_hash IS NOT NULL FROM applications WHERE id = ? AND app_type = 'ssh'",
+    let (token_active, auto_mapping) = sqlx::query_as(
+        "SELECT ssh_token_hash IS NOT NULL, ssh_auto_mapping FROM applications WHERE id = ? AND app_type = 'ssh'",
     )
     .bind(id)
     .fetch_optional(&mut *tx)
     .await?
     .ok_or(AppError::NotFound)?;
     let mappings = sqlx::query_as(
-        "SELECT id, account, user_id FROM ssh_account_mappings WHERE application_id = ? ORDER BY account, id"
+        "SELECT id, account, user_id, source FROM ssh_account_mappings WHERE application_id = ? ORDER BY account, id"
     ).bind(id).fetch_all(&mut *tx).await?;
     tx.commit().await?;
     Ok(Json(SshSettings {
         token_active,
+        auto_mapping,
         mappings,
     }))
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize, ToSchema, sqlx::Type, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(type_name = "TEXT", rename_all = "snake_case")]
+pub enum AutoMapping {
+    Off,
+    Ssh,
+    Sftp,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MappingPolicy {
+    pub auto_mapping: AutoMapping,
+}
+
+#[utoipa::path(
+    put, path = "/api/applications/{id}/ssh", tag = "admin",
+    params(("id" = Uuid, Path)), request_body = MappingPolicy,
+    responses((status = 204, description = "Mapping policy updated"), (status = 404, description = "SSH application not found"))
+)]
+pub async fn set_policy(
+    State(state): State<AppState>,
+    ctx: AuditContext,
+    admin: AdminUser,
+    Path(id): Path<Uuid>,
+    Json(policy): Json<MappingPolicy>,
+) -> Result<StatusCode, AppError> {
+    let mut tx = state.db_pool.begin().await?;
+    let result = sqlx::query(
+        "UPDATE applications SET ssh_auto_mapping = ?, updated_at = unixepoch()
+         WHERE id = ? AND app_type = 'ssh'",
+    )
+    .bind(policy.auto_mapping)
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    if result.rows_affected() == 0 {
+        return Err(AppError::NotFound);
+    }
+    audit(AuditEventType::ApplicationUpdated)
+        .actor(admin.0.user_id)
+        .ctx(&ctx)
+        .details(json!({"application_id": id, "ssh_auto_mapping": policy.auto_mapping}))
+        .save(&mut tx)
+        .await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn set_token(
@@ -177,7 +229,7 @@ pub async fn add_mapping(
     let mapping: Mapping = sqlx::query_as(
         "INSERT INTO ssh_account_mappings(id, application_id, account, user_id)
          SELECT ?, a.id, ?, u.id FROM applications a JOIN users u ON u.id = ?
-         WHERE a.id = ? AND a.app_type = 'ssh' RETURNING id, account, user_id",
+         WHERE a.id = ? AND a.app_type = 'ssh' RETURNING id, account, user_id, source",
     )
     .bind(Uuid::now_v7())
     .bind(input.account)
@@ -211,7 +263,7 @@ pub async fn remove_mapping(
     let mut tx = state.db_pool.begin().await?;
     let mapping: Mapping = sqlx::query_as(
         "DELETE FROM ssh_account_mappings WHERE application_id = ? AND id = ?
-         RETURNING id, account, user_id",
+         RETURNING id, account, user_id, source",
     )
     .bind(id)
     .bind(mapping_id)

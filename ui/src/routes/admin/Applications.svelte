@@ -357,7 +357,7 @@ ${host} {
           <input type="checkbox" bind:checked={form.enabled} />
           <span class="au-small">Enable SSH authorization</span>
         </label>
-        <p class="au-small au-fg-3">Only users mapped to a local account in Config can connect. If you select roles, they must also have at least one of them.</p>
+        <p class="au-small au-fg-3">Manage manual and automatic mappings in Config. If you select roles, they must also have at least one of them.</p>
       {:else}
         <div class="field">
           <label class="au-nano au-fg-3" for="redirect-uris">Redirect URIs (one per line)</label>

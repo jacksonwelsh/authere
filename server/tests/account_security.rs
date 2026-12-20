@@ -554,3 +554,262 @@ async fn ssh_authorization_matches_the_offered_key_and_reads_current_roles() {
             .all(|(_, details)| !details.contains(token) && !details.contains(key))
     );
 }
+
+#[tokio::test]
+async fn automatic_ssh_mapping_requires_both_sides_and_never_reclaims_a_name() {
+    use authere_server::handlers::{application, ssh_apps::*, ssh_keys::*};
+    use axum::{body::Body, http::Request};
+    use serde_json::json;
+    use tower::ServiceExt;
+    let state = state().await;
+    let admin_user = seed_user(&state).await;
+    let admin = || {
+        AdminUser(AuthUser {
+            user_id: admin_user.id,
+            roles: vec!["admin".into()],
+        })
+    };
+    let (_, Json(host)) = application::create_application(
+        State(state.clone()),
+        audit_context(),
+        admin(),
+        Json(
+            serde_json::from_value(json!({"name":"FileDrop","slug":"filedrop","app_type":"ssh"}))
+                .unwrap(),
+        ),
+    )
+    .await
+    .unwrap();
+    let id = host.application.id;
+    let key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIL08DqMihGzb4vG20AMRwZbmLSmZfsM5NlYuG7aPM2VK";
+    async fn enroll(state: &AppState, name: &str, key: &str) -> User {
+        let u = User::new(name.into(), name.into(), None);
+        u.save(&mut state.db_pool.acquire().await.unwrap())
+            .await
+            .unwrap();
+        let _ = add_ssh_key(
+            State(state.clone()),
+            audit_context(),
+            AuthUser {
+                user_id: u.id,
+                roles: vec![],
+            },
+            Json(AddSshKey {
+                name: "device".into(),
+                public_key: key.into(),
+            }),
+        )
+        .await
+        .unwrap();
+        u
+    }
+    let mut user = enroll(&state, "Builder", key).await;
+    let router = service_routes(LookupToken::new(None))
+        .split_for_parts()
+        .0
+        .with_state(state.clone());
+    let offer = |name: &str, check: Option<&str>, key: &str| {
+        let req = Request::post("/api/ssh/authorize")
+            .header(
+                "authorization",
+                format!("Bearer {}", host.ssh_token.as_ref().unwrap()),
+            )
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({"username":name,"public_key":key,"auto_mapping":check}).to_string(),
+            ))
+            .unwrap();
+        let resp = router.clone().oneshot(req);
+        async move { resp.await.unwrap().status() }
+    };
+    let policy = |auto_mapping| {
+        set_policy(
+            State(state.clone()),
+            audit_context(),
+            admin(),
+            Path(id),
+            Json(MappingPolicy { auto_mapping }),
+        )
+    };
+    let list = || settings(State(state.clone()), admin(), Path(id));
+    let new = Some("sftp_vacant");
+    let existing = Some("sftp_existing");
+    let ssh = Some("ssh_allowlisted");
+    let no = StatusCode::FORBIDDEN;
+    let yes = StatusCode::OK;
+    assert_eq!(offer("Builder", new, key).await, no);
+    assert_eq!(
+        policy(AutoMapping::Sftp).await.unwrap(),
+        StatusCode::NO_CONTENT
+    );
+    for (name, check) in [
+        ("Builder", None),
+        ("Builder", existing),
+        ("Builder", ssh),
+        ("builder", new),
+        ("other", new),
+    ] {
+        assert_eq!(offer(name, check, key).await, no);
+    }
+    let different = ssh_key::PublicKey::from(ssh_key::public::Ed25519PublicKey([5; 32]))
+        .to_openssh()
+        .unwrap();
+    assert_eq!(offer("Builder", new, &different).await, no);
+    for name in ["Root", "ADMIN", "filedrop-sftp", "nobody"] {
+        enroll(&state, name, key).await;
+        assert_eq!(offer(name, new, key).await, no);
+    }
+    sqlx::query("UPDATE applications SET required_roles='[\"admin\"]' WHERE id=?")
+        .bind(id)
+        .execute(&state.db_pool)
+        .await
+        .unwrap();
+    assert_eq!(offer("Builder", new, key).await, no);
+    sqlx::query("UPDATE applications SET required_roles='[]' WHERE id=?")
+        .bind(id)
+        .execute(&state.db_pool)
+        .await
+        .unwrap();
+    assert!(list().await.unwrap().0.mappings.is_empty());
+    assert_eq!(offer("Builder", new, key).await, yes);
+    assert_eq!(offer("Builder", existing, key).await, yes);
+    assert_eq!(offer("Builder", None, key).await, no);
+    assert_eq!(offer("Builder", ssh, key).await, no);
+    let mappings = list().await.unwrap().0.mappings;
+    assert_eq!(mappings.len(), 1);
+    assert_eq!(mappings[0].source, "sftp");
+    assert_eq!(mappings[0].user_id, user.id);
+    user.update(
+        None,
+        None,
+        Some("NewName".into()),
+        &mut state.db_pool.acquire().await.unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(offer("NewName", new, key).await, no);
+    assert_eq!(offer("Builder", existing, key).await, yes);
+    remove_mapping(
+        State(state.clone()),
+        audit_context(),
+        admin(),
+        Path((id, mappings[0].id)),
+    )
+    .await
+    .unwrap();
+    assert_eq!(offer("Builder", new, key).await, no);
+    enroll(&state, "BUILDER", key).await;
+    assert_eq!(offer("BUILDER", new, key).await, no);
+
+    let mut prior = enroll(&state, "Before", key).await;
+    prior
+        .update(
+            None,
+            None,
+            Some("After".into()),
+            &mut state.db_pool.acquire().await.unwrap(),
+        )
+        .await
+        .unwrap();
+    enroll(&state, "before", key).await;
+    assert_eq!(offer("before", new, key).await, no);
+    assert_eq!(offer("After", new, key).await, no);
+    let deleted = enroll(&state, "Gone", key).await;
+    User::delete(deleted.id, &mut state.db_pool.acquire().await.unwrap())
+        .await
+        .unwrap();
+    enroll(&state, "gone", key).await;
+    assert_eq!(offer("gone", new, key).await, no);
+
+    policy(AutoMapping::Ssh).await.unwrap();
+    let operator = enroll(&state, "operator1", key).await;
+    assert_eq!(offer("operator1", new, key).await, no);
+    assert_eq!(offer("operator1", ssh, key).await, yes);
+    assert_eq!(offer("operator1", None, key).await, no);
+    policy(AutoMapping::Off).await.unwrap();
+    assert_eq!(offer("operator1", ssh, key).await, no);
+    policy(AutoMapping::Ssh).await.unwrap();
+    let grant = list().await.unwrap().0.mappings.pop().unwrap();
+    remove_mapping(
+        State(state.clone()),
+        audit_context(),
+        admin(),
+        Path((id, grant.id)),
+    )
+    .await
+    .unwrap();
+    assert_eq!(offer("operator1", ssh, key).await, no);
+    let _ = add_mapping(
+        State(state.clone()),
+        audit_context(),
+        admin(),
+        Path(id),
+        Json(NewMapping {
+            account: "operator1".into(),
+            user_id: operator.id,
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(offer("operator1", None, key).await, yes);
+}
+
+#[tokio::test]
+async fn ssh_upgrade_preserves_removed_mappings_and_preexisting_manual_access() {
+    use sqlx::{Connection, SqliteConnection, migrate::Migrate};
+    use uuid::Uuid;
+    let mut db = SqliteConnection::connect("sqlite::memory:").await.unwrap();
+    let migrations = sqlx::migrate!("../migrations");
+    db.ensure_migrations_table().await.unwrap();
+    for migration in migrations.iter().take_while(|m| m.version < 202612200005) {
+        db.apply(migration).await.unwrap();
+    }
+    let original = User::new("sam".into(), "Sam".into(), None);
+    original.save(&mut db).await.unwrap();
+    let id = Uuid::now_v7();
+    sqlx::query("INSERT INTO applications(id,name,slug,app_type,created_at,updated_at) VALUES (?,'SSH','ssh','ssh',1,1)").bind(id).execute(&mut db).await.unwrap();
+    sqlx::query("INSERT INTO ssh_account_mappings(id,application_id,account,user_id) VALUES (?,?,'other',?)")
+        .bind(Uuid::now_v7()).bind(id).bind(original.id).execute(&mut db).await.unwrap();
+    for (event, details) in [
+        (
+            "ssh_mapping_removed",
+            serde_json::json!({"account":"Prior","application_id":id}),
+        ),
+        (
+            "admin_update_user",
+            serde_json::json!({"username":"NameBefore"}),
+        ),
+    ] {
+        sqlx::query(
+            "INSERT INTO audit_log(id,timestamp,event_type,user_id,details) VALUES(?,1,?,?,?)",
+        )
+        .bind(Uuid::now_v7())
+        .bind(event)
+        .bind(original.id)
+        .bind(details.to_string())
+        .execute(&mut db)
+        .await
+        .unwrap();
+    }
+    migrations.run(&mut db).await.unwrap();
+    let (policy,source):(String,String)=sqlx::query_as("SELECT ssh_auto_mapping,source FROM applications JOIN ssh_account_mappings ON applications.id=application_id").fetch_one(&mut db).await.unwrap();
+    assert_eq!((policy.as_str(), source.as_str()), ("off", "manual"));
+    let owner: Uuid = sqlx::query_scalar(
+        "SELECT user_id FROM ssh_mapping_history WHERE account='PRIOR' AND application_id=?",
+    )
+    .bind(id)
+    .fetch_one(&mut db)
+    .await
+    .unwrap();
+    assert_eq!(owner, original.id);
+    User::new("namebefore".into(), "New".into(), None)
+        .save(&mut db)
+        .await
+        .unwrap();
+    let blocked: bool =
+        sqlx::query_scalar("SELECT owner IS NULL FROM ssh_login_names WHERE name='namebefore'")
+            .fetch_one(&mut db)
+            .await
+            .unwrap();
+    assert!(blocked);
+}

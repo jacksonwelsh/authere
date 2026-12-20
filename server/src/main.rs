@@ -264,7 +264,7 @@ async fn run() -> Result<bool, AppError> {
         .routes(routes!(application::get_application))
         .routes(routes!(application::update_application))
         .routes(routes!(application::delete_application))
-        .routes(routes!(ssh_apps::settings))
+        .routes(routes!(ssh_apps::settings, ssh_apps::set_policy))
         .routes(routes!(ssh_apps::rotate_token, ssh_apps::revoke_token))
         .routes(routes!(ssh_apps::add_mapping))
         .routes(routes!(ssh_apps::remove_mapping))

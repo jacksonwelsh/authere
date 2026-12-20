@@ -1,8 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import {
-    getSshSettings, getUsers, addSshMapping, removeSshMapping, rotateSshToken, revokeSshToken,
-    type Application, type SshMapping, type SshSettings, type User,
+    getSshSettings, setSshPolicy, getUsers, addSshMapping, removeSshMapping, rotateSshToken, revokeSshToken,
+    type AutoMapping, type Application, type SshMapping, type SshSettings, type User,
   } from '../api';
   import { toasts } from '../toast.svelte';
   import Button from './Button.svelte';
@@ -18,6 +18,7 @@
   let settings = $state<SshSettings | null>(null);
   let users = $state<User[]>([]);
   let token = $state('');
+  let mode = $state<AutoMapping>('off');
   let userId = $state('');
   let account = $state('');
   let error = $state('');
@@ -35,9 +36,23 @@
     error = '';
     try {
       [settings, users] = await Promise.all([getSshSettings(app.id), getUsers()]);
+      mode = settings.auto_mapping;
     } catch {
       error = 'Could not load SSH settings.';
     }
+  }
+
+  async function savePolicy() {
+    if (busy || !settings || mode === settings.auto_mapping) return;
+    busy = true;
+    error = '';
+    try {
+      await setSshPolicy(app.id, mode);
+      settings.auto_mapping = mode;
+      toasts.success('Mapping policy saved.');
+    } catch {
+      error = 'Could not save mapping policy.';
+    } finally { busy = false; }
   }
 
   async function add() {
@@ -134,15 +149,38 @@ AuthorizedKeysCommandUser authere-ssh</pre>
           </div>
         </section>
         <section>
+          <label class="au-h4" for="ssh-mode">Automatic mapping</label>
+          <select id="ssh-mode" bind:value={mode} disabled={busy}>
+            <option value="off">Off · manual mappings only</option>
+            <option value="ssh">OpenSSH · host allowlist</option>
+            <option value="sftp">SFTP · new virtual accounts</option>
+          </select>
+          {#if mode === 'ssh'}
+            <p class="au-small au-fg-3">Pin each approved local login and UID in the helper’s auto_accounts setting. The helper checks the allowlist on every connection.</p>
+          {:else if mode === 'sftp'}
+            <p class="au-small au-fg-3">Use only with a virtual account service that checks for existing accounts and folders. Users with eligible names and keys can connect without manual approval.</p>
+          {/if}
+          <p class="au-small au-fg-3">Automatic mappings require an exact username match on first use. Previously used names and removed grants need manual approval. Switching mode stops grants from the previous mode.</p>
+          {#if mode !== settings.auto_mapping}
+            <div class="row">
+              <Button size="sm" variant="primary" disabled={busy} onclick={savePolicy}>Save mapping policy</Button>
+            </div>
+          {/if}
+        </section>
+        <section>
           <h3 class="au-h4">Account mappings</h3>
-          <p class="au-small au-fg-3">Choose who can sign in to each local account. Names are case-sensitive. Mappings follow the Authere user ID through renames.</p>
+          <p class="au-small au-fg-3">To restore access to a protected name, select the verified owner and add the exact local account below. Mappings follow the Authere user ID through renames.</p>
           {#each settings.mappings as mapping (mapping.id)}
             <div class="mapping">
-              <span class="au-small" title={mapping.user_id}>{userNames.get(mapping.user_id) ?? mapping.user_id} → <code>{mapping.account}</code></span>
+              <span class="au-small" title={mapping.user_id}>{userNames.get(mapping.user_id) ?? mapping.user_id} → <code>{mapping.account}</code>
+                {#if mapping.source !== 'manual'}
+                  <small> · Automatic{mapping.source !== settings.auto_mapping ? ' (paused)' : ''}</small>
+                {/if}
+              </span>
               <Button size="sm" variant="ghost" disabled={busy} onclick={() => confirm = mapping}>Remove</Button>
             </div>
           {:else}
-            <p class="au-small">No mappings yet. All key offers are denied.</p>
+            <p class="au-small">No mappings yet. {settings.auto_mapping === 'off' ? 'All key offers are denied.' : 'Eligible accounts appear here after the first approved key offer.'}</p>
           {/each}
           <div class="inputs">
             <div>

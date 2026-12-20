@@ -9,6 +9,7 @@ use subtle::ConstantTimeEq;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::ssh_apps::AutoMapping;
 use crate::AppState;
 use crate::application::hash_secret;
 use crate::audit::{AuditContext, AuditEventType, audit};
@@ -224,9 +225,19 @@ pub fn service_routes(lookup: LookupToken) -> utoipa_axum::router::OpenApiRouter
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct KeyOffer {
+    /// Host assertion, omitted for manual mappings. Never accept this from the SSH client.
+    pub auto_mapping: Option<HostCheck>,
     /// The exact target account on the SSH host, independent of Authere usernames.
     pub username: String,
     pub public_key: String,
+}
+
+#[derive(Clone, Copy, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum HostCheck {
+    SshAllowlisted,
+    SftpVacant,
+    SftpExisting,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -241,6 +252,7 @@ struct HostPolicy {
     id: Uuid,
     slug: String,
     enabled: bool,
+    ssh_auto_mapping: AutoMapping,
     // Malformed role policy must never deserialize as unrestricted access.
     required_roles: sqlx::types::Json<Vec<String>>,
 }
@@ -255,8 +267,19 @@ impl HostPolicy {
         &self,
         account: &str,
         key: &str,
+        check: Option<HostCheck>,
+        ctx: &AuditContext,
         conn: &mut sqlx::SqliteConnection,
     ) -> Result<Decision, AppError> {
+        // Automatic grants always require cooperation from the host, including
+        // on subsequent logins. An old helper can only use manual mappings.
+        let source = match (self.ssh_auto_mapping, check) {
+            (AutoMapping::Ssh, Some(HostCheck::SshAllowlisted)) => Some("ssh"),
+            (AutoMapping::Sftp, Some(HostCheck::SftpVacant | HostCheck::SftpExisting)) => {
+                Some("sftp")
+            }
+            _ => None,
+        };
         // Two accounts can register the same public key. Never guess which
         // identity is connecting when both are mapped to this local account.
         let users: Vec<(Uuid, String)> = sqlx::query_as(
@@ -264,21 +287,62 @@ impl HostPolicy {
              JOIN users u ON u.id = m.user_id
              JOIN ssh_keys k ON k.user_id = u.id
              WHERE m.application_id = ? AND m.account = ? AND u.active = 1
-               AND k.public_key = ? LIMIT 2",
+               AND k.public_key = ? AND (m.source = 'manual' OR m.source = ?) LIMIT 2",
         )
         .bind(self.id)
         .bind(account)
         .bind(key)
+        .bind(source)
         .fetch_all(&mut *conn)
         .await?;
-        let [(id, username)] = users.as_slice() else {
-            return Ok(Decision::Deny(if users.is_empty() {
-                "no_active_mapping_for_key"
-            } else {
-                "ambiguous_key"
-            }));
+        let (id, username, create) = match users.as_slice() {
+            [(id, username)] => (*id, username.clone(), None),
+            [] => {
+                let Some(source) = source else {
+                    return Ok(Decision::Deny("no_active_mapping_for_key"));
+                };
+                if matches!(check, Some(HostCheck::SftpExisting))
+                    || !account.as_bytes()[0].is_ascii_alphabetic()
+                    || matches!(
+                        account.to_ascii_lowercase().as_str(),
+                        "root"
+                            | "admin"
+                            | "administrator"
+                            | "nobody"
+                            | "daemon"
+                            | "bin"
+                            | "sys"
+                            | "www-data"
+                            | "sshd"
+                            | "authere"
+                            | "filedrop"
+                            | "filedrop-sftp"
+                    )
+                {
+                    return Ok(Decision::Deny("protected_account"));
+                }
+                // Require exact spelling, the original owner's ID and a matching
+                // active key. Historical collisions are checked case-insensitively.
+                let candidate: Option<Uuid> = sqlx::query_scalar(
+                    "SELECT u.id FROM users u
+                     JOIN ssh_login_names n ON n.owner = u.id AND n.name = u.username
+                     JOIN ssh_keys k ON k.user_id = u.id
+                     WHERE u.active = 1 AND u.username = ? COLLATE BINARY AND k.public_key = ?
+                       AND NOT EXISTS (SELECT 1 FROM ssh_mapping_history h
+                         WHERE h.application_id = ? AND (h.account = u.username OR h.user_id = u.id))"
+                )
+                .bind(account)
+                .bind(key)
+                .bind(self.id)
+                .fetch_optional(&mut *conn).await?;
+                let Some(id) = candidate else {
+                    return Ok(Decision::Deny("automatic_mapping_ineligible"));
+                };
+                (id, account.to_owned(), Some(source))
+            }
+            _ => return Ok(Decision::Deny("ambiguous_key")),
         };
-        let roles = UserRole::get_for_user(*id, conn).await?;
+        let roles = UserRole::get_for_user(id, conn).await?;
         let permitted = self.required_roles.is_empty()
             || self
                 .required_roles
@@ -290,11 +354,30 @@ impl HostPolicy {
         if !permitted {
             return Ok(Decision::Deny("missing_role"));
         }
+        if let Some(source) = create {
+            sqlx::query(
+                "INSERT INTO ssh_account_mappings(id, application_id, account, user_id, source)
+                         VALUES(?, ?, ?, ?, ?)",
+            )
+            .bind(Uuid::now_v7())
+            .bind(self.id)
+            .bind(account)
+            .bind(id)
+            .bind(source)
+            .execute(&mut *conn)
+            .await?;
+            audit(AuditEventType::SshMappingAdded)
+                .user(id)
+                .ctx(ctx)
+                .details(json!({"application_id": self.id, "account": account, "source": source}))
+                .save(conn)
+                .await?;
+        }
         let mut roles: Vec<_> = roles.into_iter().map(|r| r.role_name).collect();
         roles.sort();
         Ok(Decision::Allow(KeyOwner {
-            user_id: *id,
-            username: username.clone(),
+            user_id: id,
+            username,
             roles,
         }))
     }
@@ -324,13 +407,29 @@ pub async fn authorize_key(
         .filter(|v| v.len() == 64 && v.bytes().all(|b| b.is_ascii_hexdigit()))
         .ok_or(AppError::AuthenticationRequired)?;
 
-    // Read the credential, host policy, mappings, key and roles from one snapshot.
-    let mut tx = state.db_pool.begin().await?;
+    let digest = hash_secret(secret);
+    // Serialize first-use checks with mapping removals and concurrent key offers.
+    // Verify before requesting SQLite's write lock, then recheck in the snapshot.
+    let mut tx = if matches!(
+        offer.as_ref().ok().and_then(|o| o.auto_mapping),
+        Some(HostCheck::SftpVacant | HostCheck::SshAllowlisted)
+    ) {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT 1 FROM applications WHERE app_type='ssh' AND ssh_token_hash=?",
+        )
+        .bind(&digest)
+        .fetch_optional(&state.db_pool)
+        .await?
+        .ok_or(AppError::AuthenticationRequired)?;
+        state.db_pool.begin_with("BEGIN IMMEDIATE").await?
+    } else {
+        state.db_pool.begin().await?
+    };
     let host: HostPolicy = sqlx::query_as(
-        "SELECT id, slug, enabled, required_roles FROM applications
+        "SELECT id, slug, enabled, required_roles, ssh_auto_mapping FROM applications
          WHERE app_type = 'ssh' AND ssh_token_hash = ?",
     )
-    .bind(hash_secret(secret))
+    .bind(digest)
     .fetch_optional(&mut *tx)
     .await?
     .ok_or(AppError::AuthenticationRequired)?;
@@ -342,7 +441,10 @@ pub async fn authorize_key(
         _ if !host.enabled => Decision::Deny("disabled_application"),
         (None, _) => Decision::Deny("invalid_account"),
         (_, None) => Decision::Deny("invalid_key"),
-        (Some(account), Some((key, _))) => host.decide(account, key, &mut tx).await?,
+        (Some(account), Some((key, _))) => {
+            host.decide(account, key, offer.auto_mapping, &ctx, &mut tx)
+                .await?
+        }
     };
     tx.commit().await?;
 
