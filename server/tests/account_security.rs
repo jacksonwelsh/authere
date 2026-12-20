@@ -263,7 +263,8 @@ async fn ssh_key_limit_is_per_account() {
 #[tokio::test]
 async fn ssh_authorization_matches_the_offered_key_and_reads_current_roles() {
     use authere_server::browser_security::{BrowserSecurity, protect_browser_requests};
-    use authere_server::handlers::ssh_keys::*;
+    use authere_server::handlers::{application, ssh_apps, ssh_keys::*};
+    use authere_server::role::Role;
     use axum::{
         body::{Body, to_bytes},
         http::Request,
@@ -293,13 +294,62 @@ async fn ssh_authorization_matches_the_offered_key_and_reads_current_roles() {
     )
     .await
     .unwrap();
-    let token = "ssh-authorization-test-only-credential";
-    let lookup_token = "ssh-lookup-test-only-credential-12345";
-    let router = |setting| {
-        service_routes(
-            LookupToken::new(Some(lookup_token)),
-            AuthorizationToken::new(setting),
+    let admin = || {
+        AdminUser(AuthUser {
+            user_id: bob.id,
+            roles: vec!["admin".into()],
+        })
+    };
+    let create = |slug: &str| {
+        application::create_application(
+            State(state.clone()),
+            audit_context(),
+            admin(),
+            Json(
+                serde_json::from_value(json!({"name":slug,"slug":slug,"app_type":"ssh"})).unwrap(),
+            ),
         )
+    };
+    let (_, Json(host)) = create("build").await.unwrap();
+    let (_, Json(other)) = create("storage").await.unwrap();
+    let id = host.application.id;
+    let token = host.ssh_token.as_deref().unwrap();
+    let other_token = other.ssh_token.as_deref().unwrap();
+    assert_ne!(token, other_token);
+    assert!(
+        !serde_json::to_string(&host.application)
+            .unwrap()
+            .contains(token)
+    );
+    let stored: String = sqlx::query_scalar("SELECT ssh_token_hash FROM applications WHERE id = ?")
+        .bind(id)
+        .fetch_one(&state.db_pool)
+        .await
+        .unwrap();
+    assert_eq!(stored, authere_server::application::hash_secret(token));
+    let map = |user_id| {
+        ssh_apps::add_mapping(
+            State(state.clone()),
+            audit_context(),
+            admin(),
+            Path(id),
+            Json(ssh_apps::NewMapping {
+                user_id,
+                account: "deploy".into(),
+            }),
+        )
+    };
+    let update = |data| {
+        application::update_application(
+            State(state.clone()),
+            audit_context(),
+            admin(),
+            Path(id),
+            Json(serde_json::from_value(data).unwrap()),
+        )
+    };
+    let lookup_token = "ssh-lookup-test-only-credential-12345";
+    let router = service_routes(LookupToken::new(Some(lookup_token)))
         .split_for_parts()
         .0
         .with_state(state.clone())
@@ -308,19 +358,18 @@ async fn ssh_authorization_matches_the_offered_key_and_reads_current_roles() {
                 allowed_origins: vec![],
             },
             protect_browser_requests,
-        ))
-    };
-    let post = |setting, bearer: &str, body: String| {
+        ));
+    let post = |bearer: &str, body: String| {
         let request = Request::post("/api/ssh/authorize")
             .header("authorization", format!("Bearer {bearer}"))
             .header("content-type", "application/json")
             .body(Body::from(body))
             .unwrap();
-        router(setting).oneshot(request)
+        router.clone().oneshot(request)
     };
     let check = |username: &str, public_key: &str| {
         let body = json!({"username": username, "public_key": public_key}).to_string();
-        let response = post(Some(token), token, body);
+        let response = post(token, body);
         async move {
             let response = response.await.unwrap();
             let status = response.status();
@@ -331,46 +380,85 @@ async fn ssh_authorization_matches_the_offered_key_and_reads_current_roles() {
             Ok(serde_json::from_slice::<Value>(&data).unwrap())
         }
     };
-    let lookup = || check("ALIce", key);
+    let lookup = || check("deploy", key);
+    let body = || json!({"username":"deploy", "public_key":key}).to_string();
     assert_eq!(
-        post(None, lookup_token, "bad".into())
-            .await
-            .unwrap()
-            .status(),
-        StatusCode::NOT_FOUND
+        post(&"a".repeat(64), body()).await.unwrap().status(),
+        StatusCode::UNAUTHORIZED
     );
     assert_eq!(
-        post(Some(token), lookup_token, "bad".into())
-            .await
-            .unwrap()
-            .status(),
+        post(lookup_token, body()).await.unwrap().status(),
         StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(check("alice", key).await, Err(StatusCode::FORBIDDEN));
+    assert_eq!(lookup().await, Err(StatusCode::FORBIDDEN));
+    let (_, Json(grant)) = map(alice.id).await.unwrap();
+    assert_eq!(
+        map(alice.id).await.into_response().status(),
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        post(other_token, body()).await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(check("Deploy", key).await, Err(StatusCode::FORBIDDEN));
+    assert_eq!(
+        ssh_apps::remove_mapping(
+            State(state.clone()),
+            audit_context(),
+            admin(),
+            Path((other.application.id, grant.id))
+        )
+        .await
+        .into_response()
+        .status(),
+        StatusCode::NOT_FOUND
     );
     let get = Request::get("/api/ssh/authorized-keys/alice")
         .header("authorization", format!("Bearer {token}"))
         .body(Body::empty())
         .unwrap();
     assert_eq!(
-        router(Some(token)).oneshot(get).await.unwrap().status(),
+        router.clone().oneshot(get).await.unwrap().status(),
         StatusCode::UNAUTHORIZED
     );
     let oversized =
         json!({"username":"alice","public_key":key}).to_string() + " ".repeat(16384).as_str();
     assert_eq!(
-        post(Some(token), token, oversized).await.unwrap().status(),
+        post(token, oversized).await.unwrap().status(),
         StatusCode::BAD_REQUEST
     );
     let different = ssh_key::PublicKey::from(ssh_key::public::Ed25519PublicKey([5; 32]))
         .to_openssh()
         .unwrap();
     assert_eq!(check("bob", key).await, Err(StatusCode::FORBIDDEN));
-    assert_eq!(check("alice", "invalid").await, Err(StatusCode::FORBIDDEN));
-    assert_eq!(check("alice", &different).await, Err(StatusCode::FORBIDDEN));
+    assert_eq!(check("deploy", "invalid").await, Err(StatusCode::FORBIDDEN));
+    assert_eq!(
+        check("deploy", &different).await,
+        Err(StatusCode::FORBIDDEN)
+    );
     let result = lookup().await.unwrap();
     assert_eq!(
         result,
         json!({"user_id":alice.id,"username":"alice","roles":[]})
     );
+    alice
+        .update(
+            None,
+            None,
+            Some("root".into()),
+            &mut state.db_pool.acquire().await.unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(check("root", key).await, Err(StatusCode::FORBIDDEN));
+    assert_eq!(lookup().await.unwrap()["username"], "root");
+    let _ = update(json!({"enabled":false})).await.unwrap();
+    assert_eq!(lookup().await, Err(StatusCode::FORBIDDEN));
+    let _ = update(json!({"enabled":true, "required_roles":["admin"]}))
+        .await
+        .unwrap();
+    assert_eq!(lookup().await, Err(StatusCode::FORBIDDEN));
     sqlx::query(
         "INSERT INTO user_roles (user_id, role_id) SELECT ?, id FROM roles WHERE name = 'admin'",
     )
@@ -379,12 +467,47 @@ async fn ssh_authorization_matches_the_offered_key_and_reads_current_roles() {
     .await
     .unwrap();
     assert_eq!(lookup().await.unwrap()["roles"], json!(["admin"]));
+    let role = Role::get_by_name("admin", &mut state.db_pool.acquire().await.unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    let _ = update(json!({"required_roles":["unknown",role.id]}))
+        .await
+        .unwrap();
+    assert_eq!(lookup().await.unwrap()["roles"], json!(["admin"]));
     sqlx::query("DELETE FROM user_roles WHERE user_id = ?")
         .bind(alice.id)
         .execute(&state.db_pool)
         .await
         .unwrap();
+    assert_eq!(lookup().await, Err(StatusCode::FORBIDDEN));
+    let _ = update(json!({"required_roles":[]})).await.unwrap();
     assert_eq!(lookup().await.unwrap()["roles"], json!([]));
+    let (_, Json(shared)) = map(bob.id).await.unwrap();
+    let _ = add_ssh_key(
+        State(state.clone()),
+        audit_context(),
+        AuthUser {
+            user_id: bob.id,
+            roles: vec![],
+        },
+        Json(AddSshKey {
+            name: "Bob".into(),
+            public_key: key.into(),
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(lookup().await, Err(StatusCode::FORBIDDEN));
+    ssh_apps::remove_mapping(
+        State(state.clone()),
+        audit_context(),
+        admin(),
+        Path((id, shared.id)),
+    )
+    .await
+    .unwrap();
+    assert!(lookup().await.is_ok());
     alice
         .set_active(false, &mut state.db_pool.acquire().await.unwrap())
         .await
@@ -403,4 +526,31 @@ async fn ssh_authorization_matches_the_offered_key_and_reads_current_roles() {
     .await
     .unwrap();
     assert_eq!(lookup().await, Err(StatusCode::FORBIDDEN));
+
+    let audit: Vec<(String, String)> = sqlx::query_as(
+        "SELECT event_type,details FROM audit_log WHERE event_type LIKE 'ssh_authorization_%'",
+    )
+    .fetch_all(&state.db_pool)
+    .await
+    .unwrap();
+    for event in ["ssh_authorization_success", "ssh_authorization_denied"] {
+        assert!(
+            audit
+                .iter()
+                .any(|(kind, details)| kind == event && details.contains(&id.to_string()))
+        );
+    }
+    for reason in [
+        "disabled_application",
+        "missing_role",
+        "ambiguous_key",
+        "no_active_mapping_for_key",
+    ] {
+        assert!(audit.iter().any(|(_, details)| details.contains(reason)));
+    }
+    assert!(
+        audit
+            .iter()
+            .all(|(_, details)| !details.contains(token) && !details.contains(key))
+    );
 }

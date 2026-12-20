@@ -67,3 +67,94 @@ test('register multiple SSH keys and serve only current keys to a trusted host',
   await expect(laptop).toHaveCount(0);
   expect(await (await request.get(lookup, { headers })).text()).toBe(`${ecdsa}\n`);
 });
+
+test('SSH admin maps a local account, applies roles and manages one-time tokens', async ({
+  adminPage: page, adminRequest, request, appURL,
+}) => {
+  const password = 'Initial-Password-2!';
+  const user = await createUser(adminRequest, appURL, {
+    username: 'Builder', name: 'Build User', email: 'builder@example.com', password,
+  });
+  const login = await request.post(`${appURL}/api/login`, {
+    data: { username: user.username, password }, failOnStatusCode: true,
+  });
+  const headers = { Authorization: `Bearer ${(await login.json()).access_token}` };
+  await request.post(`${appURL}/api/me/ssh-keys`, {
+    headers, data: { name: 'Laptop', public_key: ed25519 }, failOnStatusCode: true,
+  });
+  const offer = (token: string, username = 'deploy') => request.post(`${appURL}/api/ssh/authorize`, {
+    headers: { Authorization: `Bearer ${token}` }, data: { username, public_key: ed25519 },
+  });
+  await page.goto(`${appURL}/admin/applications`);
+  await page.getByRole('button', { name: 'Add application' }).click();
+  const modal = page.getByRole('dialog');
+  const button = (name: string) => modal.getByRole('button', { name, exact: true });
+  await modal.getByLabel('Name', { exact: true }).fill('Build host');
+  await modal.getByLabel('Slug').fill('build-host');
+  await modal.getByLabel('Type').selectOption('ssh');
+  await modal.getByText('admin', { exact: true }).click();
+  await button('Create application').click();
+  const tokenField = modal.locator('code').filter({ hasText: /^[a-f0-9]{64}$/ });
+  const first = await tokenField.innerText();
+  await expect(modal).toContainText('No mappings yet');
+  const apps = await adminRequest.get('/api/applications');
+  const list = await apps.json();
+  const host = list.find((app: { slug: string }) => app.slug === 'build-host');
+  expect(JSON.stringify(list)).not.toContain(first);
+  const config = `/api/applications/${host.id}/ssh`;
+  expect((await request.post(`${appURL}${config}/token`, { headers })).status()).toBe(403);
+  expect((await request.post(`${appURL}${config}/mappings`, {
+    headers, data: { user_id: user.id, account: 'root' },
+  })).status()).toBe(403);
+  await modal.getByLabel('Authere user').selectOption(user.id);
+  await modal.getByLabel('Local account').fill('deploy');
+  await button('Add mapping').click();
+  await expect(modal).toContainText('Builder → deploy');
+  expect((await offer(first)).status()).toBe(403);
+  await button('Close').last().click();
+
+  // A policy configured by name through the API must still be editable.
+  await adminRequest.put(`/api/applications/${host.id}`, {
+    data: { required_roles: ['admin'] }, failOnStatusCode: true,
+  });
+  await page.reload();
+  const row = page.getByRole('row').filter({ hasText: 'Build host' });
+  await row.getByRole('button', { name: 'Edit' }).click();
+  await expect(modal.getByLabel('admin', { exact: true })).toBeChecked();
+  await modal.getByText('admin', { exact: true }).click();
+  await button('Save changes').click();
+  await expect(modal).toHaveCount(0);
+  expect((await offer(first, 'Builder')).status()).toBe(403);
+  expect((await offer(first, 'root')).status()).toBe(403);
+  const allowed = await offer(first);
+  expect(allowed.status()).toBe(200);
+  expect((await allowed.json()).user_id).toBe(user.id);
+
+  await row.getByRole('button', { name: 'Config' }).click();
+  await expect(modal).toContainText('Builder → deploy');
+  await expect(tokenField).toHaveCount(0);
+  await button('Rotate token').click();
+  await button('Confirm new token').click();
+  const second = await tokenField.innerText();
+  expect(second).not.toBe(first);
+  expect((await offer(first)).status()).toBe(401);
+  expect((await offer(second)).status()).toBe(200);
+  await button('Remove').click();
+  await button('Remove mapping').click();
+  await expect(modal).toContainText('No mappings yet');
+  expect((await offer(second)).status()).toBe(403);
+  await button('Revoke token').click();
+  await button('Confirm revocation').click();
+  await expect(modal).toContainText('No active token');
+  await expect(tokenField).toHaveCount(0);
+  expect((await offer(second)).status()).toBe(401);
+  await button('Generate token').click();
+  await button('Confirm new token').click();
+  const third = await tokenField.innerText();
+  expect((await offer(third)).status()).toBe(403);
+  await button('Close').last().click();
+  await row.getByRole('button', { name: 'Delete' }).click();
+  await button('Delete application').click();
+  await expect(row).toHaveCount(0);
+  expect((await offer(third)).status()).toBe(401);
+});

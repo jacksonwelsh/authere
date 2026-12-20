@@ -9,7 +9,7 @@ Authere is a small Rust auth service intended to replace [Authentik](https://goa
 - **LDAP** with enough surface area to authenticate Jellyfin against
 - **TOTP** as a second factor
 - **Passkeys** for passwordless, phishing-resistant sign-in that satisfies MFA
-- **SSH public keys** with self-service registration and token-protected lookup for SSH hosts
+- **SSH authorization** with self-service keys, per-server tokens, account mappings and roles
 - **Audit log** with an admin UI
 
 The server is Axum + SQLx + SQLite. The UI is Svelte, compiled into the release binary.
@@ -60,7 +60,6 @@ GROUP BY username COLLATE NOCASE HAVING count(*) > 1;
 LDAP, session expiry, and invitations are all configured at runtime through the admin UI. The handful of things that need to be set as env vars:
 
 - `AUTHERE_KEY_SECRET`: 32 hex bytes, used to encrypt the JWT signing key at rest
-- `AUTHERE_SSH_AUTHORIZATION_TOKEN`: optional service token for matching offered SSH keys and returning current roles.
 - `AUTHERE_SSH_LOOKUP_TOKEN`: optional shared secret for SSH key lookup. Leave unset to disable lookup.
 - `DATABASE_URL`: SQLite connection string (default `sqlite:./data.db`)
 - `AUTHERE_BIND_ADDR`: listen address (default `0.0.0.0:3000`)
@@ -142,51 +141,88 @@ larger). It discards comments and rejects key options. Compare the displayed
 fingerprint with `ssh-keygen -lf ~/.ssh/id_ed25519.pub`. You can copy or remove
 each key independently. Adding or removing a key creates an audit entry.
 
-Registration works without enabling lookup. To enable lookup, generate a
-dedicated token with `openssl rand -hex 32`, set `AUTHERE_SSH_LOOKUP_TOKEN` on
-Authere, and restart it. Lookup stays disabled unless the token has at least
-32 visible ASCII characters without spaces. Share it only with trusted SSH hosts. It
-allows reading any active user's keys. Authere sessions and admin tokens
-cannot perform lookups.
+### SSH server authorization
 
-Use `GET /api/ssh/authorized-keys/{username}` over HTTPS. **Users can change
-their own usernames.** For SSH access, map each permitted local account to a
-known Authere username and immutable user ID from **Admin → Users**. Include
-the ID as `user_id` to prevent a different user who claims that name from
-inheriting access. Never map arbitrary local usernames automatically.
+Create one **SSH server** per host in **Admin → Applications**. Copy its token
+when prompted. In **Config**, select an Authere user and enter the exact local
+account name, for example `deploy`. The local account must already exist. No
+mappings means no access. If you select required roles, the mapped user must
+also have at least one of them.
 
-For example, put a single `Authorization: Bearer <token>` line in a protected
-file readable only by the lookup service and root. Replace the example account
-and ID with the mapping for the intended user.
+Mappings use the immutable Authere user ID. Changing your Authere username
+does not grant access to a matching local account. Several users can share a
+local account with distinct keys. If the same key matches multiple active
+users mapped to that account, Authere denies the offer.
+
+#### OpenSSH setup
+
+Install the [Python 3 helper](deploy/ssh_authorized_keys.py) on the SSH host.
+These commands assume Debian and a dedicated service user named `authere-ssh`.
 
 ```sh
-curl --fail --silent --show-error --max-time 5 \
-  --header @/etc/authere/ssh-lookup.header \
-  'https://auth.example.com/api/ssh/authorized-keys/alice?user_id=019cf45d-10e9-727a-b1a2-362de9330e48'
+sudo useradd --system --user-group --no-create-home --shell /usr/sbin/nologin authere-ssh
+sudo install -o root -g root -m 0755 deploy/ssh_authorized_keys.py /usr/local/bin/authere-ssh
+sudo install -d -o root -g authere-ssh -m 0750 /etc/authere
+sudoedit /etc/authere/ssh.json
+sudo chown root:authere-ssh /etc/authere/ssh.json
+sudo chmod 0640 /etc/authere/ssh.json
 ```
 
-The response is plain text suitable for an OpenSSH
-[`AuthorizedKeysCommand`](https://man.openbsd.org/sshd_config#AuthorizedKeysCommand)
-helper, one key per line. Matching ignores username case. Unknown, inactive,
-keyless or ID-mismatched users return an empty body. A missing or incorrect
-token returns 401, and disabled lookup returns 404. Removing a key takes
-effect on the next lookup. It does not change local `authorized_keys` files
-or end existing SSH sessions.
+Put the HTTPS origin and this server’s token in `/etc/authere/ssh.json`.
 
-### SSH service authorization
+```json
+{"origin":"https://auth.example.com","token":"REPLACE_WITH_SERVER_TOKEN"}
+```
 
-For an SSH service that needs current roles, set `AUTHERE_SSH_AUTHORIZATION_TOKEN`
-to a separate random secret (at least 32 visible ASCII characters without spaces).
-Leave it unset to disable this endpoint. The authorized-keys lookup token is
-independent and can stay disabled.
+Add these directives to [sshd_config](https://man.openbsd.org/sshd_config#AuthorizedKeysCommand).
 
-Send an HTTPS `POST /api/ssh/authorize` with the service token as a Bearer
-credential and a JSON object containing `username` and `public_key` (OpenSSH
-format). A matching key on an active account returns `user_id`, the canonical
-`username` and a `roles` array. Only trust a successful response. The service
-must verify the SSH signature itself, use the immutable ID for persistent
-account identity and check authorization on every new login. Key removal and
-role changes do not disconnect existing sessions.
+```sshconfig
+AuthorizedKeysCommand /usr/local/bin/authere-ssh %u %t %k
+AuthorizedKeysCommandUser authere-ssh
+```
+
+Keep a recovery session open, validate with `sudo sshd -t`, reload sshd and
+test a mapped account in a second session. OpenSSH checks local authorized
+keys first. If Authere should be the sole public-key source for managed
+accounts, set `AuthorizedKeysFile none` for those accounts after testing.
+Other authentication methods and existing SSH sessions are unaffected.
+
+The helper sends the account and offered public key over HTTPS. It prints
+only that key on approval and no key on denial or service failure. OpenSSH
+verifies the client's signature. Authere logs key decisions, which can
+include probes before the client proves possession of the private key.
+Use the SSH host logs to confirm successful logins.
+
+#### Service API and revocation
+
+`POST /api/ssh/authorize` requires `Authorization: Bearer <server-token>` and
+a JSON body such as `{"username":"deploy","public_key":"ssh-ed25519 …"}`.
+The token identifies the application. Here `username` is the case-sensitive
+**local account**. A 200 response includes the owner's `user_id`, canonical
+Authere `username` and current `roles`. Deny access on every other response.
+Custom SSH services must verify the SSH signature themselves.
+
+In **Config**, rotate a token to replace it immediately or revoke it to
+disable that credential. Only a hash is stored. Update the host's configuration
+after rotation. Disabling the application, removing a mapping or key, or
+losing a required role takes effect on the next check. The former shared
+`AUTHERE_SSH_AUTHORIZATION_TOKEN` is no longer accepted. Existing integrations
+need a server token and explicit mappings.
+
+#### Optional directory lookup
+
+`GET /api/ssh/authorized-keys/{username}` remains a separate key export for
+trusted directory clients. It **does not enforce SSH application policies**.
+Leave `AUTHERE_SSH_LOOKUP_TOKEN` unset unless you need this export. Never give
+this directory token to the authorization helper.
+
+To enable export, set `AUTHERE_SSH_LOOKUP_TOKEN` to a dedicated random value
+(e.g. `openssl rand -hex 32`) and restart Authere. Supply it as a bearer token
+over HTTPS. It can read any active user's keys. Matching uses the
+case-insensitive Authere username. Include `?user_id=<uuid>` to require a
+specific identity because usernames can change. The response contains one
+OpenSSH key per line and is empty for unknown, inactive, keyless or mismatched
+users.
 
 ### Forward-auth security and upgrades
 

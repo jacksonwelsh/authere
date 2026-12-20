@@ -11,12 +11,14 @@ use crate::db::DbEntity;
 use crate::errors::AppError;
 
 /// The kind of application. `forward_auth` apps are reverse-proxy targets gated by Caddy's
-/// `forward_auth` directive; `oidc` apps are OpenID Connect relying parties.
+/// `forward_auth` directive, `oidc` apps are OpenID Connect relying parties,
+/// and `ssh` apps represent individual SSH servers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AppType {
     ForwardAuth,
     Oidc,
+    Ssh,
 }
 
 impl AppType {
@@ -24,6 +26,7 @@ impl AppType {
         match self {
             AppType::ForwardAuth => "forward_auth",
             AppType::Oidc => "oidc",
+            AppType::Ssh => "ssh",
         }
     }
 
@@ -31,6 +34,7 @@ impl AppType {
         match s {
             "forward_auth" => Some(AppType::ForwardAuth),
             "oidc" => Some(AppType::Oidc),
+            "ssh" => Some(AppType::Ssh),
             _ => None,
         }
     }
@@ -172,7 +176,7 @@ pub fn generate_client_id() -> String {
     hex::encode(bytes)
 }
 
-/// Generate a fresh OIDC client_secret. 32 bytes = 256 bits of entropy, hex-encoded.
+/// Generate a fresh service secret. 32 bytes = 256 bits of entropy, hex-encoded.
 /// The returned tuple is `(plaintext, hash)` — hand the plaintext to the admin immediately
 /// and only persist the hash.
 pub fn generate_client_secret() -> (String, String) {
@@ -184,7 +188,7 @@ pub fn generate_client_secret() -> (String, String) {
 }
 
 impl Application {
-    /// Build a new forward-auth application in memory (not persisted).
+    /// Build an application in memory without credentials.
     pub fn new(input: CreateApplicationInput) -> Self {
         let now = current_timestamp();
         Self {
@@ -524,6 +528,15 @@ impl Application {
 
         let app_type = input.app_type.unwrap_or(AppType::ForwardAuth);
         match app_type {
+            AppType::Ssh => {
+                if input.host_pattern.is_some() || input.path_prefix.is_some()
+                    || input.oidc_redirect_uris.as_ref().is_some_and(|v| !v.is_empty())
+                    || input.oidc_post_logout_redirect_uris.as_ref().is_some_and(|v| !v.is_empty())
+                    || input.oidc_confidential == Some(true)
+                {
+                    errors.push("SSH servers do not use forward-auth or OIDC settings".into());
+                }
+            }
             AppType::ForwardAuth => {
                 if input.host_pattern.as_deref().unwrap_or("").is_empty() {
                     errors.push("Forward-auth apps require a host pattern".to_string());

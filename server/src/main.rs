@@ -234,13 +234,10 @@ async fn run() -> Result<bool, AppError> {
 
     use authere_server::handlers::{
         admin, app_passwords, application, auth, oauth, passkeys, password_reset, registration, role,
-        ssh_keys, totp, user,
+        ssh_apps, ssh_keys, totp, user,
     };
 
     let shutdown_handle = state.shutdown.clone();
-    let authorization_token = ssh_keys::AuthorizationToken::new(
-        env::var("AUTHERE_SSH_AUTHORIZATION_TOKEN").ok().as_deref(),
-    );
     let lookup_token =
         ssh_keys::LookupToken::new(env::var("AUTHERE_SSH_LOOKUP_TOKEN").ok().as_deref());
 
@@ -267,6 +264,10 @@ async fn run() -> Result<bool, AppError> {
         .routes(routes!(application::get_application))
         .routes(routes!(application::update_application))
         .routes(routes!(application::delete_application))
+        .routes(routes!(ssh_apps::settings))
+        .routes(routes!(ssh_apps::rotate_token, ssh_apps::revoke_token))
+        .routes(routes!(ssh_apps::add_mapping))
+        .routes(routes!(ssh_apps::remove_mapping))
         // Forward auth
         .routes(routes!(auth::verify_auth))
         .routes(routes!(auth::forward_redirect))
@@ -288,7 +289,7 @@ async fn run() -> Result<bool, AppError> {
         .routes(routes!(user::change_my_password))
         .routes(routes!(ssh_keys::list_ssh_keys, ssh_keys::add_ssh_key))
         .routes(routes!(ssh_keys::delete_ssh_key))
-        .merge(ssh_keys::service_routes(lookup_token, authorization_token))
+        .merge(ssh_keys::service_routes(lookup_token))
         .routes(routes!(user::admin_change_user_password))
         .routes(routes!(password_reset::create_link))
         .routes(routes!(password_reset::reset_password))

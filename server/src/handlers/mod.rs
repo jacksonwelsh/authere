@@ -7,6 +7,7 @@ pub mod passkeys;
 pub mod password_reset;
 pub mod registration;
 pub mod role;
+pub mod ssh_apps;
 pub mod ssh_keys;
 pub mod totp;
 pub mod user;

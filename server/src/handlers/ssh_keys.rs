@@ -10,9 +10,11 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::AppState;
+use crate::application::hash_secret;
 use crate::audit::{AuditContext, AuditEventType, audit};
 use crate::auth_middleware::AuthUser;
 use crate::errors::AppError;
+use crate::role::UserRole;
 
 const MAX_KEYS: i64 = 20;
 
@@ -184,16 +186,12 @@ pub struct LookupToken(Option<[u8; 32]>);
 
 impl LookupToken {
     pub fn new(token: Option<&str>) -> Self {
-        Self::from_setting(token, "AUTHERE_SSH_LOOKUP_TOKEN")
-    }
-
-    fn from_setting(token: Option<&str>, setting: &str) -> Self {
         let Some(token) = token else {
             return Self(None);
         };
         if token.len() < 32 || !token.bytes().all(|b| b.is_ascii_graphic()) {
             tracing::warn!(
-                "SSH integration disabled: {setting} needs at least 32 visible ASCII characters without spaces"
+                "SSH lookup disabled: AUTHERE_SSH_LOOKUP_TOKEN needs at least 32 visible ASCII characters without spaces"
             );
             return Self(None);
         }
@@ -214,32 +212,19 @@ impl LookupToken {
     }
 }
 
-/// A separate credential from the one that can enumerate users' keys.
-#[derive(Clone)]
-pub struct AuthorizationToken(LookupToken);
-
-impl AuthorizationToken {
-    pub fn new(token: Option<&str>) -> Self {
-        Self(LookupToken::from_setting(token, "AUTHERE_SSH_AUTHORIZATION_TOKEN"))
-    }
-}
-
-pub fn service_routes(
-    lookup: LookupToken,
-    authorization: AuthorizationToken,
-) -> utoipa_axum::router::OpenApiRouter<AppState> {
+pub fn service_routes(lookup: LookupToken) -> utoipa_axum::router::OpenApiRouter<AppState> {
     use utoipa_axum::{router::OpenApiRouter, routes};
     OpenApiRouter::new()
         .routes(routes!(authorized_keys))
         .routes(routes!(authorize_key))
         .layer(axum::extract::DefaultBodyLimit::max(16 * 1024))
         .layer(Extension(lookup))
-        .layer(Extension(authorization))
 }
 
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct KeyOffer {
+    /// The exact target account on the SSH host, independent of Authere usernames.
     pub username: String,
     pub public_key: String,
 }
@@ -251,50 +236,138 @@ pub struct KeyOwner {
     pub roles: Vec<String>,
 }
 
-/// Check a key offer for a trusted SSH service. The SSH server must still
-/// verify the signature and enforce its own access policy.
+#[derive(sqlx::FromRow)]
+struct HostPolicy {
+    id: Uuid,
+    slug: String,
+    enabled: bool,
+    // Malformed role policy must never deserialize as unrestricted access.
+    required_roles: sqlx::types::Json<Vec<String>>,
+}
+
+enum Decision {
+    Allow(KeyOwner),
+    Deny(&'static str),
+}
+
+impl HostPolicy {
+    async fn decide(
+        &self,
+        account: &str,
+        key: &str,
+        conn: &mut sqlx::SqliteConnection,
+    ) -> Result<Decision, AppError> {
+        // Two accounts can register the same public key. Never guess which
+        // identity is connecting when both are mapped to this local account.
+        let users: Vec<(Uuid, String)> = sqlx::query_as(
+            "SELECT u.id, u.username FROM ssh_account_mappings m
+             JOIN users u ON u.id = m.user_id
+             JOIN ssh_keys k ON k.user_id = u.id
+             WHERE m.application_id = ? AND m.account = ? AND u.active = 1
+               AND k.public_key = ? LIMIT 2",
+        )
+        .bind(self.id)
+        .bind(account)
+        .bind(key)
+        .fetch_all(&mut *conn)
+        .await?;
+        let [(id, username)] = users.as_slice() else {
+            return Ok(Decision::Deny(if users.is_empty() {
+                "no_active_mapping_for_key"
+            } else {
+                "ambiguous_key"
+            }));
+        };
+        let roles = UserRole::get_for_user(*id, conn).await?;
+        let permitted = self.required_roles.is_empty()
+            || self
+                .required_roles
+                .iter()
+                .any(|required| match Uuid::parse_str(required) {
+                    Ok(id) => roles.iter().any(|role| role.role_id == id),
+                    Err(_) => roles.iter().any(|role| role.role_name == *required),
+                });
+        if !permitted {
+            return Ok(Decision::Deny("missing_role"));
+        }
+        let mut roles: Vec<_> = roles.into_iter().map(|r| r.role_name).collect();
+        roles.sort();
+        Ok(Decision::Allow(KeyOwner {
+            user_id: *id,
+            username: username.clone(),
+            roles,
+        }))
+    }
+}
+
+/// Check the offered key for the local account on the server identified by the
+/// bearer token. The SSH server must still verify the signature.
 #[utoipa::path(
     post, path = "/api/ssh/authorize", tag = "ssh_keys", request_body = KeyOffer,
     responses(
-        (status = 200, description = "Active owner and current roles", body = KeyOwner),
+        (status = 200, description = "Authorized owner and current roles", body = KeyOwner),
         (status = 400, description = "Malformed or oversized key offer"),
-        (status = 401, description = "SSH authorization token required"),
-        (status = 403, description = "Key not authorized"),
-        (status = 404, description = "SSH authorization disabled")
+        (status = 401, description = "SSH application token required"),
+        (status = 403, description = "Key not authorized")
     )
 )]
 pub async fn authorize_key(
     State(state): State<AppState>,
-    Extension(token): Extension<AuthorizationToken>,
-    request: axum::extract::Request,
+    ctx: AuditContext,
+    headers: HeaderMap,
+    offer: Result<Json<KeyOffer>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<KeyOwner>, AppError> {
-    use axum::extract::FromRequest;
-    token.0.authorize(request.headers())?;
-    let Json(offer) = Json::<KeyOffer>::from_request(request, &state)
-        .await
-        .map_err(|_| AppError::InputError(vec!["Invalid SSH key offer".into()]))?;
-    crate::user::User::validate_username(&offer.username).map_err(|_| AppError::Forbidden)?;
-    let (key, _) = parse_key(&offer.public_key).map_err(|_| AppError::Forbidden)?;
+    let secret = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .filter(|v| v.len() == 64 && v.bytes().all(|b| b.is_ascii_hexdigit()))
+        .ok_or(AppError::AuthenticationRequired)?;
 
-    // One snapshot ties the key, active account, canonical name and roles together.
-    let rows: Vec<(Uuid, String, Option<String>)> = sqlx::query_as(
-        "SELECT u.id, u.username, r.name
-         FROM users u JOIN ssh_keys k ON k.user_id = u.id
-         LEFT JOIN user_roles ur ON ur.user_id = u.id
-         LEFT JOIN roles r ON r.id = ur.role_id
-         WHERE u.active = 1 AND u.username = ? COLLATE NOCASE AND k.public_key = ?
-         ORDER BY r.name",
+    // Read the credential, host policy, mappings, key and roles from one snapshot.
+    let mut tx = state.db_pool.begin().await?;
+    let host: HostPolicy = sqlx::query_as(
+        "SELECT id, slug, enabled, required_roles FROM applications
+         WHERE app_type = 'ssh' AND ssh_token_hash = ?",
     )
-    .bind(offer.username)
-    .bind(key)
-    .fetch_all(&state.db_pool)
-    .await?;
-    let (id, username, _) = rows.first().ok_or(AppError::Forbidden)?;
-    Ok(Json(KeyOwner {
-        user_id: *id,
-        username: username.clone(),
-        roles: rows.into_iter().filter_map(|(_, _, role)| role).collect(),
-    }))
+    .bind(hash_secret(secret))
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(AppError::AuthenticationRequired)?;
+    let Json(offer) =
+        offer.map_err(|_| AppError::InputError(vec!["Invalid SSH key offer".into()]))?;
+    let account = super::ssh_apps::valid_account(&offer.username).then_some(offer.username);
+    let parsed = parse_key(&offer.public_key).ok();
+    let decision = match (&account, &parsed) {
+        _ if !host.enabled => Decision::Deny("disabled_application"),
+        (None, _) => Decision::Deny("invalid_account"),
+        (_, None) => Decision::Deny("invalid_key"),
+        (Some(account), Some((key, _))) => host.decide(account, key, &mut tx).await?,
+    };
+    tx.commit().await?;
+
+    // A key offer can precede proof of possession. Record the policy decision,
+    // never a successful login, the bearer token, or the submitted key text.
+    let mut details = json!({
+        "application_id": host.id, "slug": host.slug, "account": account,
+        "fingerprint": parsed.map(|(_, fingerprint)| fingerprint),
+    });
+    let (event, response) = match decision {
+        Decision::Allow(owner) => (
+            audit(AuditEventType::SshAuthorizationSuccess).user(owner.user_id),
+            Ok(Json(owner)),
+        ),
+        Decision::Deny(reason) => {
+            details["reason"] = json!(reason);
+            (
+                audit(AuditEventType::SshAuthorizationDenied),
+                Err(AppError::Forbidden),
+            )
+        }
+    };
+    let mut conn = state.db_pool.acquire().await?;
+    event.ctx(&ctx).details(details).save(&mut conn).await?;
+    response
 }
 
 #[derive(Deserialize)]

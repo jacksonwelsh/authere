@@ -4,6 +4,7 @@
     getApplications, getRoles, createApplication, updateApplication, deleteApplication,
     type Application, type AppType, type CreateApplicationResponse, type Role
   } from '../../lib/api';
+  import SshConfig from '../../lib/components/SshConfig.svelte';
   import Button from '../../lib/components/Button.svelte';
   import Badge from '../../lib/components/Badge.svelte';
   import Input from '../../lib/components/Input.svelte';
@@ -17,17 +18,18 @@
   let editApp = $state<Partial<Application> | null>(null);
   let isEditing = $state(false);
   let confirmDelete = $state<Application | null>(null);
+  let sshConfig = $state<{ app: Application; token?: string } | null>(null);
   let configApp = $state<Application | null>(null);
   let saving = $state(false);
   let deleting = $state(false);
   // Plaintext secret from the most recent create. Cleared when the modal closes.
   let freshClientSecret = $state<string | null>(null);
 
-  // Form state. Branches on `app_type` — the modal renders forward-auth OR OIDC fields,
-  // but both share name/slug/required_roles.
+  // All applications share name, slug and required roles.
   let form = $state({
     name: '',
     slug: '',
+    enabled: true,
     app_type: 'forward_auth' as AppType,
     host_pattern: '',
     path_prefix: '',
@@ -127,7 +129,7 @@ ${host} {
 
   function openCreate() {
     form = {
-      name: '', slug: '', app_type: 'forward_auth',
+      name: '', slug: '', enabled: true, app_type: 'forward_auth',
       host_pattern: '', path_prefix: '', required_roles: [],
       oidc_redirect_uris: '', oidc_post_logout_redirect_uris: '',
       oidc_confidential: true,
@@ -140,6 +142,7 @@ ${host} {
   function openEdit(app: Application) {
     form = {
       name: app.name,
+      enabled: app.enabled,
       slug: app.slug,
       app_type: app.app_type,
       host_pattern: app.host_pattern ?? '',
@@ -153,10 +156,15 @@ ${host} {
     isEditing = true;
   }
 
-  function toggleRole(roleId: string) {
-    form.required_roles = form.required_roles.includes(roleId)
-      ? form.required_roles.filter(r => r !== roleId)
-      : [...form.required_roles, roleId];
+  // API clients can use names. Preserve them until the admin changes that role.
+  function matchesRole(entry: string, role: Role) {
+    return entry === role.id || (entry === role.name && !Object.hasOwn(roleMap, entry));
+  }
+
+  function toggleRole(role: Role, checked: boolean) {
+    form.required_roles = checked
+      ? form.required_roles.filter(entry => !matchesRole(entry, role))
+      : [...form.required_roles, role.id];
   }
 
   function parseLines(s: string): string[] {
@@ -168,7 +176,7 @@ ${host} {
     if (form.app_type === 'forward_auth') {
       return !form.host_pattern;
     }
-    return parseLines(form.oidc_redirect_uris).length === 0;
+    return form.app_type === 'oidc' && parseLines(form.oidc_redirect_uris).length === 0;
   }
 
   async function handleSave() {
@@ -183,6 +191,8 @@ ${host} {
         if (form.app_type === 'forward_auth') {
           data.host_pattern = form.host_pattern;
           data.path_prefix = form.path_prefix || null;
+        } else if (form.app_type === 'ssh') {
+          data.enabled = form.enabled;
         } else {
           data.oidc_redirect_uris = parseLines(form.oidc_redirect_uris);
           data.oidc_post_logout_redirect_uris = parseLines(form.oidc_post_logout_redirect_uris);
@@ -201,23 +211,23 @@ ${host} {
         if (form.app_type === 'forward_auth') {
           data.host_pattern = form.host_pattern;
           data.path_prefix = form.path_prefix || null;
+        } else if (form.app_type === 'ssh') {
+          data.enabled = form.enabled;
         } else {
           data.oidc_redirect_uris = parseLines(form.oidc_redirect_uris);
           data.oidc_post_logout_redirect_uris = parseLines(form.oidc_post_logout_redirect_uris);
           data.oidc_confidential = form.oidc_confidential;
         }
         const created: CreateApplicationResponse = await createApplication(data);
-        const { oidc_client_secret, ...app } = created;
-        apps = [...apps, app as Application];
+        const { oidc_client_secret, ssh_token, ...app } = created;
+        apps = [...apps, app];
         toasts.success('Application created.');
-        // For OIDC clients, switch into the Config modal so the admin can copy the one-time
-        // secret (confidential) or at least see the client_id (public).
-        if (app.app_type === 'oidc') {
+        editApp = null;
+        if (app.app_type === 'ssh') {
+          sshConfig = { app, token: ssh_token };
+        } else if (app.app_type === 'oidc') {
           freshClientSecret = oidc_client_secret ?? null;
-          editApp = null;
-          configApp = app as Application;
-        } else {
-          editApp = null;
+          configApp = app;
         }
       }
     } catch (err: any) {
@@ -281,10 +291,12 @@ ${host} {
       {#snippet cell({ item, column })}
         {#if column.key === 'name'}{item.name}
         {:else if column.key === 'type'}
-          <Badge>{item.app_type === 'oidc' ? 'OIDC' : 'Forward auth'}</Badge>
+          <Badge>{item.app_type === 'ssh' ? 'SSH' : item.app_type === 'oidc' ? 'OIDC' : 'Forward auth'}</Badge>
         {:else if column.key === 'slug'}{item.slug}
         {:else if column.key === 'target'}
-          {#if item.app_type === 'oidc'}
+          {#if item.app_type === 'ssh'}
+            <Badge variant={item.enabled ? 'success' : 'default'}>{item.enabled ? 'Enabled' : 'Disabled'}</Badge>
+          {:else if item.app_type === 'oidc'}
             <span class="au-mono au-code-sm au-fg-3">{item.oidc_client_id ?? ''}</span>
           {:else}
             <span class="au-code-sm au-fg-3">{item.host_pattern ?? ''}</span>
@@ -295,13 +307,17 @@ ${host} {
               <Badge>{roleMap[roleId] ?? roleId}</Badge>
             {/each}
             {#if item.required_roles.length === 0}
-              <span class="au-fg-5 au-micro">public</span>
+              <span class="au-fg-5 au-micro">{item.app_type === 'ssh' ? 'Mapped users' : 'public'}</span>
             {/if}
           </div>
         {/if}
       {/snippet}
       {#snippet actions({ item })}
-        <Button size="sm" variant="ghost" onclick={() => configApp = item}>Config</Button>
+        {#if item.app_type === 'ssh'}
+          <Button size="sm" variant="ghost" onclick={() => sshConfig = { app: item }}>Config</Button>
+        {:else}
+          <Button size="sm" variant="ghost" onclick={() => configApp = item}>Config</Button>
+        {/if}
         <Button size="sm" variant="ghost" onclick={() => openEdit(item)}>Edit</Button>
         <Button size="sm" variant="ghost" onclick={() => confirmDelete = item}>Delete</Button>
       {/snippet}
@@ -314,7 +330,7 @@ ${host} {
   <Modal title={isEditing ? 'Edit application' : 'Add application'} onclose={() => editApp = null}>
     <div class="modal-form">
       <Input label="Name" bind:value={form.name} placeholder="My App" />
-      <Input label="Slug" bind:value={form.slug} placeholder="my-app" />
+      <Input label="Slug" disabled={isEditing} bind:value={form.slug} placeholder="my-app" />
 
       <div class="type-picker">
         <label class="au-nano au-fg-3" for="app-type-select">Type</label>
@@ -326,6 +342,7 @@ ${host} {
         >
           <option value="forward_auth">Forward auth (Caddy)</option>
           <option value="oidc">OIDC (OpenID Connect)</option>
+          <option value="ssh">SSH server</option>
         </select>
         {#if isEditing}
           <p class="au-nano au-fg-5">Type cannot be changed after creation.</p>
@@ -335,6 +352,12 @@ ${host} {
       {#if form.app_type === 'forward_auth'}
         <Input label="Host pattern (regex)" bind:value={form.host_pattern} placeholder="^app\.example\.com$" />
         <Input label="Path prefix (optional)" bind:value={form.path_prefix} placeholder="/protected" />
+      {:else if form.app_type === 'ssh'}
+        <label class="public-client">
+          <input type="checkbox" bind:checked={form.enabled} />
+          <span class="au-small">Enable SSH authorization</span>
+        </label>
+        <p class="au-small au-fg-3">Only users mapped to a local account in Config can connect. If you select roles, they must also have at least one of them.</p>
       {:else}
         <div class="field">
           <label class="au-nano au-fg-3" for="redirect-uris">Redirect URIs (one per line)</label>
@@ -372,9 +395,9 @@ ${host} {
         <p class="au-nano au-fg-3">Required roles</p>
         <div class="role-options">
           {#each roles as role (role.id)}
-            {@const checked = form.required_roles.includes(role.id)}
+            {@const checked = form.required_roles.some(entry => matchesRole(entry, role))}
             <label class="role-option" class:checked>
-              <input type="checkbox" {checked} onchange={() => toggleRole(role.id)} />
+              <input type="checkbox" {checked} onchange={() => toggleRole(role, checked)} />
               <span class="au-small">{role.name}</span>
             </label>
           {/each}
@@ -388,6 +411,10 @@ ${host} {
       </Button>
     {/snippet}
   </Modal>
+{/if}
+
+{#if sshConfig}
+  <SshConfig app={sshConfig.app} initialToken={sshConfig.token} onclose={() => sshConfig = null} />
 {/if}
 
 {#if configApp}
@@ -446,7 +473,9 @@ ${host} {
   <Modal title="Delete application" onclose={() => confirmDelete = null}>
     <p class="au-small au-fg-2">
       Delete <span class="au-mono">{confirmDelete.slug}</span>?
-      {#if confirmDelete.app_type === 'oidc'}
+      {#if confirmDelete.app_type === 'ssh'}
+        This revokes the token and removes all account mappings for this SSH server.
+      {:else if confirmDelete.app_type === 'oidc'}
         OIDC logins for this client will stop working immediately.
       {:else}
         Forward auth for this application will stop working immediately.

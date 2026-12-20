@@ -5,6 +5,7 @@ export interface User {
   username: string;
   name: string;
   email: string;
+  active?: boolean;
 }
 
 export interface Role {
@@ -13,7 +14,7 @@ export interface Role {
   description: string | null;
 }
 
-export type AppType = 'forward_auth' | 'oidc';
+export type AppType = 'forward_auth' | 'oidc' | 'ssh';
 
 export interface Application {
   id: string;
@@ -37,6 +38,18 @@ export interface Application {
 export interface CreateApplicationResponse extends Application {
   /** Only present on freshly-created confidential OIDC clients. Never shown again. */
   oidc_client_secret?: string;
+  ssh_token?: string;
+}
+
+export interface SshMapping {
+  id: string;
+  account: string;
+  user_id: string;
+}
+
+export interface SshSettings {
+  token_active: boolean;
+  mappings: SshMapping[];
 }
 
 export interface AuditEntry {
@@ -186,6 +199,16 @@ export const createApplication = (data: Partial<Application> & { oidc_confidenti
   });
 export const updateApplication = (id: string, data: Partial<Application>) =>
   request<Application>(`/api/applications/${id}`, { method: 'PUT', body: JSON.stringify(data) });
+const sshUrl = (id: string) => `/api/applications/${id}/ssh`;
+export const getSshSettings = (id: string) => request<SshSettings>(sshUrl(id));
+export const rotateSshToken = (id: string) =>
+  request<{ ssh_token: string }>(`${sshUrl(id)}/token`, { method: 'POST' });
+export const revokeSshToken = (id: string) =>
+  request<void>(`${sshUrl(id)}/token`, { method: 'DELETE' });
+export const addSshMapping = (id: string, user_id: string, account: string) =>
+  request<SshMapping>(`${sshUrl(id)}/mappings`, { method: 'POST', body: JSON.stringify({ user_id, account }) });
+export const removeSshMapping = (id: string, mappingId: string) =>
+  request<void>(`${sshUrl(id)}/mappings/${mappingId}`, { method: 'DELETE' });
 export const deleteApplication = (id: string) =>
   request<void>(`/api/applications/${id}`, { method: 'DELETE' });
 

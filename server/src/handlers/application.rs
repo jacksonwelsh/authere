@@ -15,8 +15,8 @@ use crate::errors::AppError;
 const ADMIN_TAG: &str = "admin";
 
 /// Response for `POST /api/applications`. Extends the base `Application` with the one-time
-/// plaintext `oidc_client_secret` field for freshly-created confidential OIDC clients.
-#[derive(Debug, Serialize, ToSchema)]
+/// credential for freshly created SSH servers and confidential OIDC clients.
+#[derive(Serialize, ToSchema)]
 pub struct CreateApplicationResponse {
     #[serde(flatten)]
     pub application: Application,
@@ -24,6 +24,8 @@ pub struct CreateApplicationResponse {
     /// again — the server only stores its hash after this response.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub oidc_client_secret: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ssh_token: Option<String>,
 }
 
 #[utoipa::path(
@@ -70,21 +72,19 @@ pub async fn create_application(
 
     let app_type = input.app_type.unwrap_or(AppType::ForwardAuth);
     let (app, plaintext_secret) = match app_type {
-        AppType::ForwardAuth => (Application::new(input), None),
+        AppType::ForwardAuth | AppType::Ssh => (Application::new(input), None),
         AppType::Oidc => Application::new_oidc(input),
     };
 
-    let mut conn = state.db_pool.acquire().await?;
+    let mut conn = state.db_pool.begin().await?;
     app.save(&mut conn).await?;
+    let ssh_token = if app_type == AppType::Ssh {
+        Some(super::ssh_apps::issue_token(app.id, &mut conn).await?)
+    } else {
+        None
+    };
 
-    info!(
-        app_id = %app.id,
-        app_name = %app.name,
-        slug = %app.slug,
-        app_type = app.app_type.as_str(),
-        "application created"
-    );
-    let _ = audit(AuditEventType::ApplicationCreated)
+    audit(AuditEventType::ApplicationCreated)
         .actor(admin.0.user_id)
         .ctx(&audit_ctx)
         .details(serde_json::json!({
@@ -94,13 +94,22 @@ pub async fn create_application(
             "app_type": app.app_type.as_str(),
         }))
         .save(&mut conn)
-        .await;
+        .await?;
+    conn.commit().await?;
+    info!(
+        app_id = %app.id,
+        app_name = %app.name,
+        slug = %app.slug,
+        app_type = app.app_type.as_str(),
+        "application created"
+    );
 
     Ok((
         StatusCode::CREATED,
         axum::Json(CreateApplicationResponse {
             application: app,
             oidc_client_secret: plaintext_secret,
+            ssh_token,
         }),
     ))
 }
