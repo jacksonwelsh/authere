@@ -14,6 +14,11 @@ describe('Button', () => {
     expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
   });
 
+  it('uses a native link for navigation', () => {
+    render(Button, { props: { children: text('Manage credentials'), href: '/credentials' } });
+    expect(screen.getByRole('link', { name: 'Manage credentials' })).toHaveAttribute('href', '/credentials');
+  });
+
   it('invokes onclick when clicked', async () => {
     const onclick = vi.fn();
     render(Button, { props: { children: text('Save'), onclick } });
@@ -34,7 +39,7 @@ describe('Button', () => {
     render(Button, { props: { children: text('Save'), loading: true } });
     const btn = screen.getByRole('button', { name: /save/i });
     expect(btn).toHaveAttribute('aria-busy', 'true');
-    expect(btn.querySelector('.spin')).not.toBeNull();
+    expect(btn.querySelector('.spin[aria-hidden="true"] svg')).toBeInTheDocument();
   });
 
   it('applies variant and size classes', () => {

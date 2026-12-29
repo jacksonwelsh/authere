@@ -21,9 +21,6 @@
     background: none;
     border: none;
     padding: 0;
-    font-family: inherit;
-    font-size: inherit;
-    color: inherit;
     cursor: pointer;
     border-radius: var(--radius);
     transition: color var(--duration-micro) var(--ease-out);

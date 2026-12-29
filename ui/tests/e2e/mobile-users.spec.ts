@@ -15,13 +15,12 @@ test.describe('mobile admin users', () => {
     await modal.getByRole('button', { name: /create user/i }).click();
 
     // After creation the new record appears as a card in the mobile variant.
-    // Scope to cards only — the table markup is still in the DOM but hidden by CSS.
     await expect(
       adminPage.locator('[data-testid^="card-"]').filter({ hasText: 'mobile_made' }),
     ).toBeVisible();
   });
 
-  test('edits an existing user via the overflow action menu', async ({
+  test('edits an existing user via the full-screen drawer', async ({
     adminPage,
     adminRequest,
     appURL,
@@ -35,16 +34,12 @@ test.describe('mobile admin users', () => {
 
     await adminPage.goto(`${appURL}/admin`);
 
-    // The mobile variant exposes each row as a card with an overflow ⋯ menu.
     const card = adminPage.getByTestId(`card-${user.id}`);
     await expect(card).toBeVisible();
-    await card.getByTestId('action-menu-trigger').click();
-
-    // The menu is rendered in the DOM adjacent to the trigger.
-    const menu = adminPage.getByTestId('action-menu');
-    await menu.getByRole('button', { name: /^edit$/i }).click();
-
+    await card.getByRole('button', { name: user.name }).click();
     const modal = adminPage.getByRole('dialog');
+    await expect(modal).toBeInViewport({ ratio: 1 });
+    await modal.getByRole('button', { name: 'Edit' }).click();
     await modal.getByLabel('Full name').fill('Mobile Edit (Updated)');
     await modal.getByRole('button', { name: /save changes/i }).click();
 
@@ -63,23 +58,21 @@ test('setting a password directly invalidates the link generated on mobile', asy
   });
   await adminPage.goto(`${appURL}/admin`);
   const card = adminPage.getByTestId(`card-${user.id}`);
-  async function openPasswordDialog() {
-    await card.getByTestId('action-menu-trigger').click();
-    await adminPage.getByTestId('action-menu').getByRole('button', { name: 'Password', exact: true }).click();
-  }
+  await card.getByRole('button', { name: user.name }).click();
   const dialog = adminPage.getByRole('dialog');
-  await openPasswordDialog();
+  const passwordButton = dialog.getByRole('button', { name: 'Password', exact: true });
+  await passwordButton.click();
   await dialog.getByRole('button', { name: 'Generate reset link' }).click();
   const url = await dialog.getByLabel('Password reset link').inputValue();
   await dialog.getByRole('button', { name: 'Done' }).click();
 
-  await openPasswordDialog();
+  await passwordButton.click();
   await expect(dialog.getByLabel('Password reset link')).toHaveCount(0);
   const password = 'Changed-by-admin-456';
   await dialog.getByLabel('New password', { exact: true }).fill(password);
   await dialog.getByLabel('Confirm new password').fill(password);
   await dialog.getByRole('button', { name: 'Set password' }).click();
-  await expect(dialog).toHaveCount(0);
+  await expect(passwordButton).toBeVisible();
 
   const reset = await request.post(`${appURL}/api/auth/reset-password`, {
     data: { token: new URL(url).hash.slice(1), new_password: 'Stale-link-password' },

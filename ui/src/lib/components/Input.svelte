@@ -32,7 +32,8 @@
     onblur,
   }: Props = $props();
 
-  const inputId = id ?? `input-${Math.random().toString(36).slice(2)}`;
+  const generatedId = $props.id();
+  const inputId = $derived(id ?? generatedId);
 </script>
 
 <div class="field" class:has-error={!!error}>
@@ -46,6 +47,8 @@
     {autofocus}
     {autocomplete}
     id={inputId}
+    aria-invalid={error ? true : undefined}
+    aria-describedby={error ? `${inputId}-error` : undefined}
     bind:value
     onchange={() => onchange?.(value)}
     oninput={() => oninput?.(value)}
@@ -54,43 +57,17 @@
     class="au-input"
   />
   {#if error}
-    <p class="field-error au-small">{error}</p>
+    <p class="field-error au-small" id={`${inputId}-error`}>{error}</p>
   {/if}
 </div>
 
 <style>
-  .field { display: flex; flex-direction: column; gap: var(--sp-1); }
+  .field { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; }
 
   .field-label {
     color: var(--fg-3);
     letter-spacing: 0.06em;
   }
-
-  .au-input {
-    height: 40px;
-    padding: 0 var(--sp-3);
-    background: var(--bg-2);
-    border: 1px solid var(--border-1);
-    border-radius: var(--radius);
-    color: var(--fg-1);
-    font-family: inherit;
-    font-size: 16px;
-    outline: none;
-    transition: border-color var(--duration-micro) var(--ease-out);
-    width: 100%;
-  }
-
-  @media (min-width: 640px) {
-    .au-input {
-      height: 32px;
-      font-size: 13px;
-    }
-  }
-
-  .au-input::placeholder { color: var(--fg-5); }
-  .au-input:hover:not(:disabled) { border-color: var(--border-2); }
-  .au-input:focus { border-color: var(--border-focus); box-shadow: 0 0 0 2px var(--accent-subtle) inset; }
-  .au-input:disabled { opacity: 0.45; cursor: not-allowed; }
 
   .has-error .au-input { border-color: var(--danger); }
   .field-error { color: var(--danger); margin-top: 2px; }

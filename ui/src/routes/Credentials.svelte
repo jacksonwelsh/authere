@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../lib/components/Icon.svelte';
   import { onMount } from 'svelte';
   import QRCode from 'qrcode';
   import {
@@ -6,17 +7,17 @@
     listMyAppPasswords,
     createMyAppPassword,
     deleteMyAppPassword,
-    getSettings,
     getMyTotpStatus,
     enrollMyTotp,
     activateMyTotp,
     disableMyTotp,
     ApiError,
     type AppPassword,
-    type Settings,
+    type LdapPasswordMode,
     type TotpStatus,
     type TotpEnrollResponse,
   } from '../lib/api';
+  import PageHeader from '../lib/components/PageHeader.svelte';
   import Button from '../lib/components/Button.svelte';
   import Input from '../lib/components/Input.svelte';
   import Modal from '../lib/components/Modal.svelte';
@@ -30,9 +31,10 @@
   let saving = $state(false);
 
   // App passwords
-  let settings = $state<Settings | null>(null);
+  let passwordMode = $state<LdapPasswordMode | null>(null);
   let appPasswords = $state<AppPassword[]>([]);
   let loadingApp = $state(true);
+  let appLoadFailed = $state(false);
   let showCreate = $state(false);
   let newName = $state('');
   let creating = $state(false);
@@ -68,36 +70,52 @@
     !lengthError && !confirmError && !saving
   );
 
-  const appPasswordsAvailable = $derived(
-    settings?.ldap.password_mode !== 'primary_only'
+  const canCreateAppPassword = $derived(
+    passwordMode === 'app_only' || passwordMode === 'primary_and_app'
   );
 
   const appPasswordHelp = $derived.by(() => {
-    const mode = settings?.ldap.password_mode;
-    if (mode === 'app_only') {
-      return 'Required for LDAP-based services like Jellyfin. Your account password will not work there.';
+    if (passwordMode === 'primary_only') {
+      return appPasswords.length > 0
+        ? 'Your administrator has disabled app passwords. You can still revoke existing passwords.'
+        : 'Your administrator has disabled app passwords.';
     }
-    return 'Optional — use this if you would rather not type your account password into a third-party app. Required for accounts with two-factor authentication.';
+    if (passwordMode === 'app_only') return 'LDAP apps require an app password.';
+    if (passwordMode === 'primary_and_app') {
+      return 'Use a separate password for each LDAP app. This is required with two-factor authentication.';
+    }
+    return '';
   });
 
-  onMount(async () => {
+  async function loadAppPasswords() {
+    loadingApp = true;
+    appLoadFailed = false;
+    passwordMode = null;
     try {
-      settings = await getSettings();
-      if (settings.ldap.password_mode !== 'primary_only') {
-        appPasswords = await listMyAppPasswords();
-      }
+      const { items, mode } = await listMyAppPasswords();
+      appPasswords = items;
+      passwordMode = mode;
     } catch {
-      // Silent — app passwords are optional.
+      appLoadFailed = true;
     } finally {
       loadingApp = false;
     }
+  }
+
+  async function loadTotp() {
+    totpLoading = true;
     try {
       totpStatus = await getMyTotpStatus();
     } catch {
-      // Leave totpStatus null; the section will render a lightweight error state.
+      totpStatus = null;
     } finally {
       totpLoading = false;
     }
+  }
+
+  onMount(() => {
+    void loadAppPasswords();
+    void loadTotp();
   });
 
   async function handleStartEnroll() {
@@ -191,7 +209,7 @@
   }
 
   async function handleCreateAppPassword() {
-    if (!newName.trim() || creating) return;
+    if (!canCreateAppPassword || !newName.trim() || creating) return;
     creating = true;
     try {
       const resp = await createMyAppPassword(newName.trim());
@@ -200,6 +218,15 @@
       showCreate = false;
       newName = '';
     } catch (err: any) {
+      if (err instanceof ApiError && err.status === 409) {
+        // Policy changed while the creation dialog was open.
+        showCreate = false;
+        await loadAppPasswords();
+        if (passwordMode === 'primary_only') {
+          toasts.error('Your administrator has disabled app passwords.');
+          return;
+        }
+      }
       toasts.error(`Failed to create: ${err.message}`);
     } finally {
       creating = false;
@@ -230,30 +257,20 @@
   }
 </script>
 
-<div class="page">
-  <header class="page-header">
-    <div>
-      <h1 class="au-h3">Credentials</h1>
-      <p class="au-micro au-fg-3">Manage your sign-in methods and SSH keys</p>
-    </div>
-  </header>
+<div class="au-page au-stack">
+  <PageHeader title="Credentials" description="Manage your sign-in methods and SSH keys" />
 
   <Passkeys />
 
   <!-- Password credential card -->
-  <div class="credential-card">
+  <form class="au-panel" onsubmit={(e) => { e.preventDefault(); if (canSave) handleChangePassword(); }}>
     <div class="credential-header">
       <div>
         <h2 class="au-h4">Password</h2>
         <p class="au-small au-fg-3">Change your sign-in password. All active sessions will be signed out.</p>
       </div>
     </div>
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div
-      class="form-fields"
-      role="group"
-      onkeydown={(e) => { if (e.key === 'Enter' && canSave) handleChangePassword(); }}
-    >
+    <div class="au-form">
       <Input
         label="Current password"
         type="password"
@@ -279,21 +296,21 @@
       />
     </div>
     <div class="card-actions">
-      <Button variant="primary" loading={saving} disabled={!canSave} onclick={handleChangePassword}>
+      <Button type="submit" variant="primary" loading={saving} disabled={!canSave}>
         Change password
       </Button>
     </div>
-  </div>
+  </form>
 
   <!-- TOTP / Two-factor authentication -->
-  <div class="credential-card">
+  <div class="au-panel">
     <div class="credential-header">
       <div>
         <h2 class="au-h4">Two-factor authentication</h2>
         <p class="au-small au-fg-3">
           {#if totpStatus?.enabled}
             An authenticator code is required when signing in with your password. Passkey sign-in does not need a code.
-          {:else}
+          {:else if totpStatus}
             Add an authenticator app (e.g. 1Password, Authy, Google Authenticator) for a second
             factor when signing in with your password. Passkeys already satisfy two-factor authentication.
           {/if}
@@ -308,6 +325,9 @@
 
     {#if totpLoading}
       <p class="au-small au-fg-3">Loading…</p>
+    {:else if !totpStatus}
+      <p class="au-small" role="alert">Could not load authenticator status.</p>
+      <Button onclick={loadTotp}>Try again</Button>
     {:else if totpEnroll}
       <div class="totp-enroll">
         <p class="au-small">
@@ -350,13 +370,13 @@
       </div>
     {:else if totpStatus?.enabled}
       <p class="au-small au-fg-3">
-        <i class="ph ph-shield-check"></i>
+        <Icon name="shield-check" />
         Active.
       </p>
     {:else}
       {#if totpError}
         <div class="form-error au-small" role="alert">
-          <i class="ph ph-warning"></i>
+          <Icon name="warning" />
           {totpError}
         </div>
       {/if}
@@ -370,45 +390,53 @@
 
   <SshKeys />
 
-  {#if appPasswordsAvailable}
-    <div class="credential-card">
-      <div class="credential-header">
-        <div>
-          <h2 class="au-h4">App passwords</h2>
-          <p class="au-small au-fg-3">{appPasswordHelp}</p>
-        </div>
-        <Button variant="primary" size="sm" onclick={() => { showCreate = true; newName = ''; }}>
+  <div class="au-panel">
+    <div class="credential-header">
+      <div>
+        <h2 class="au-h4">App passwords</h2>
+        {#if appPasswordHelp}<p class="au-small au-fg-3">{appPasswordHelp}</p>{/if}
+      </div>
+    </div>
+    {#if loadingApp}
+      <p class="au-small au-fg-3">Loading…</p>
+    {:else if appLoadFailed}
+      <p class="au-small" role="alert">Could not load app passwords.</p>
+      <Button onclick={loadAppPasswords}>Try again</Button>
+    {:else if appPasswords.length > 0}
+      <ul class="app-pw-list">
+        {#each appPasswords as p (p.id)}
+          <li class="app-pw-row">
+            <div class="app-pw-info">
+              <span class="au-small font-medium">{p.name}</span>
+              <span class="au-micro au-fg-3">
+                Created {formatDate(p.created_at)} · Last used {formatDate(p.last_used_at)}
+              </span>
+            </div>
+            <Button
+              variant="ghost"
+              size="sm"
+              onclick={() => handleDelete(p.id)}
+              loading={deleting === p.id}
+            >
+              Revoke
+            </Button>
+          </li>
+        {/each}
+      </ul>
+    {:else if canCreateAppPassword}
+      <p class="au-small au-fg-3">You haven't created any app passwords yet.</p>
+    {/if}
+    {#if !loadingApp && !appLoadFailed && !passwordMode}
+      <p class="au-small" role="alert">Could not determine whether app passwords are enabled.</p>
+      <Button onclick={loadAppPasswords}>Try again</Button>
+    {:else if !loadingApp && !appLoadFailed && canCreateAppPassword}
+      <div class="card-actions">
+        <Button variant="primary" onclick={() => { showCreate = true; newName = ''; }}>
           New app password
         </Button>
       </div>
-      {#if loadingApp}
-        <p class="au-small au-fg-3">Loading…</p>
-      {:else if appPasswords.length === 0}
-        <p class="au-small au-fg-3">You haven't created any app passwords yet.</p>
-      {:else}
-        <ul class="app-pw-list">
-          {#each appPasswords as p (p.id)}
-            <li class="app-pw-row">
-              <div class="app-pw-info">
-                <span class="au-small font-medium">{p.name}</span>
-                <span class="au-micro au-fg-3">
-                  Created {formatDate(p.created_at)} · Last used {formatDate(p.last_used_at)}
-                </span>
-              </div>
-              <Button
-                variant="ghost"
-                size="sm"
-                onclick={() => handleDelete(p.id)}
-                loading={deleting === p.id}
-              >
-                Revoke
-              </Button>
-            </li>
-          {/each}
-        </ul>
-      {/if}
-    </div>
-  {/if}
+    {/if}
+  </div>
 </div>
 
 {#if showCreate}
@@ -505,24 +533,6 @@
 {/if}
 
 <style>
-  .page { padding: var(--sp-6); max-width: 560px; margin: 0 auto; display: flex; flex-direction: column; gap: var(--sp-5); }
-
-  @media (max-width: 639.98px) {
-    .page { padding: var(--sp-4); gap: var(--sp-4); }
-  }
-
-  .page-header { margin-bottom: var(--sp-2); }
-
-  .credential-card {
-    border: 1px solid var(--border-0);
-    border-radius: var(--radius);
-    padding: var(--sp-5);
-    background: var(--bg-1);
-    display: flex;
-    flex-direction: column;
-    gap: var(--sp-4);
-  }
-
   .credential-header {
     display: flex;
     justify-content: space-between;
@@ -530,12 +540,6 @@
     align-items: flex-start;
   }
   .credential-header h2 { margin-bottom: var(--sp-1); }
-
-  .form-fields {
-    display: flex;
-    flex-direction: column;
-    gap: var(--sp-3);
-  }
 
   .card-actions {
     display: flex;
@@ -581,7 +585,7 @@
     background: var(--bg-2);
     border: 1px solid var(--border-1);
     border-radius: var(--radius);
-    font-family: var(--mono, ui-monospace, monospace);
+    font-family: var(--mono);
     word-break: break-all;
   }
 

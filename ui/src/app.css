@@ -6,9 +6,12 @@
 @import '@fontsource/ibm-plex-mono/400.css';
 @import '@fontsource/ibm-plex-mono/500.css';
 @import '@fontsource/ibm-plex-mono/600.css';
-@import '@phosphor-icons/web/regular';
-@import '@phosphor-icons/web/bold';
-@import '@phosphor-icons/web/fill';
+
+:root {
+  color-scheme: dark;
+  accent-color: var(--accent);
+  --mono: 'IBM Plex Mono', monospace;
+}
 
 *, *::before, *::after {
   box-sizing: border-box;
@@ -35,11 +38,11 @@ html, body, #app {
 .au-small { font-size: 13px; line-height: 1.45; }
 .au-micro { font-size: 12px; line-height: 1.4; }
 .au-nano { font-size: 11px; line-height: 1.4; text-transform: uppercase; letter-spacing: 0.08em; }
-.au-code { font-family: 'IBM Plex Mono', monospace; font-size: 13px; line-height: 1.5; }
-.au-code-sm { font-family: 'IBM Plex Mono', monospace; font-size: 12px; line-height: 1.4; }
-.au-label { font-family: 'IBM Plex Mono', monospace; font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; }
+.au-code { font-family: var(--mono); font-size: 13px; line-height: 1.5; }
+.au-code-sm { font-family: var(--mono); font-size: 12px; line-height: 1.4; }
+.au-label { font-family: var(--mono); font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; }
 .au-tabular { font-variant-numeric: tabular-nums; }
-.au-mono { font-family: 'IBM Plex Mono', monospace; }
+.au-mono, code, pre { font-family: var(--mono); }
 
 /* Dot grid background texture */
 .au-dotgrid {
@@ -60,20 +63,79 @@ html, body, #app {
 /* Weight utility — used where a column needs emphasis in tables. */
 .font-medium { font-weight: 500; }
 
-/* Form controls default to 16px to prevent iOS zoom on focus. Components can still override. */
+/* Use one content origin for lists and forms. Only limit the width of the forms. */
+.au-page {
+  max-width: 1280px;
+  margin-inline: auto;
+  padding: var(--sp-6);
+}
+.au-stack { display: grid; grid-template-columns: minmax(0, 560px); gap: var(--sp-5); }
+.au-page.au-stack > header { margin-bottom: 0; }
+.au-panel {
+  background: var(--bg-1);
+  border: 1px solid var(--border-1);
+  border-radius: var(--radius);
+  padding: var(--sp-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  overflow-wrap: anywhere;
+}
+.au-form { display: flex; flex-direction: column; gap: var(--sp-3); }
+.au-loading { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-8); }
+
+button { font-family: inherit; }
+:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+
+/* Text controls default to 16px to prevent iOS zoom on focus. */
 input, select, textarea {
   font-size: 16px;
   font-family: inherit;
 }
 
+.au-input {
+  width: 100%;
+  min-width: 0;
+  height: 40px;
+  padding: 0 var(--sp-3);
+  background-color: var(--bg-2);
+  color: var(--fg-1);
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius);
+  transition: border-color var(--duration-micro) var(--ease-out);
+}
+.au-input::placeholder { color: var(--fg-4); opacity: 1; }
+.au-input:where(:hover:not(:disabled)) { border-color: var(--slate-8); }
+.au-input:focus { border-color: var(--border-focus); outline-offset: -1px; }
+.au-input:disabled { opacity: 0.55; cursor: not-allowed; }
+select.au-input {
+  appearance: none;
+  padding-right: var(--sp-8);
+  text-overflow: ellipsis;
+  cursor: pointer;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8' fill='none' stroke='%23b4bcd0' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'><path d='M1 1.5l5 5 5-5'/></svg>");
+  background-repeat: no-repeat;
+  background-position: right var(--sp-3) center;
+  background-size: 12px 8px;
+}
+textarea.au-input {
+  height: auto;
+  padding-block: var(--sp-2);
+  resize: vertical;
+  font-family: var(--mono);
+}
+@media (forced-colors: active) {
+  select.au-input { appearance: auto; background-image: none; padding-inline: var(--sp-3); }
+}
 @media (min-width: 640px) {
-  input, select, textarea {
-    font-size: 14px;
-  }
+  .au-input { height: 32px; font-size: 13px; }
 }
 
 /* Scale headings down on phones so they don't dominate narrow viewports. */
 @media (max-width: 639.98px) {
+  .au-page { padding: var(--sp-4); }
+  .au-stack { gap: var(--sp-4); }
+  .au-panel { padding: var(--sp-4); }
   .au-h1 { font-size: 24px; }
   .au-h2 { font-size: 20px; }
   .au-h3 { font-size: 16px; }

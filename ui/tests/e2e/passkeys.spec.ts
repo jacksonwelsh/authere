@@ -118,7 +118,9 @@ test('registration supports browsers without newer WebAuthn serialization helper
     } } });
   });
   await page.route('**/api/me', route => route.fulfill({ json: { user_id: 'test', username: 'test', name: 'Test User', email: null, roles: [] } }));
-  await page.route('**/api/settings', route => route.fulfill({ json: { ldap: { password_mode: 'primary_only' } } }));
+  await page.route('**/api/me/app-passwords', route => route.fulfill({
+    json: [], headers: { 'x-authere-ldap-password-mode': 'primary_and_app' },
+  }));
   await page.route('**/api/me/totp', route => route.fulfill({ json: { enabled: false, pending: false } }));
   await page.route('**/api/me/passkeys', route => route.fulfill({ json: [] }));
   await page.route('**/api/me/ssh-keys', route => route.fulfill({ json: [] }));

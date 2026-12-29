@@ -1,5 +1,5 @@
 use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use tracing::info;
 use uuid::Uuid;
 
@@ -8,7 +8,7 @@ use crate::app_passwords::{AppPassword, CreateAppPasswordInput, CreateAppPasswor
 use crate::audit::{audit, AuditContext, AuditEventType};
 use crate::auth_middleware::{AdminUser, AuthUser};
 use crate::errors::AppError;
-use crate::settings::load_ldap_config;
+use crate::settings::ldap_password_mode;
 
 const APP_PW_TAG: &str = "app_passwords";
 
@@ -16,7 +16,8 @@ const APP_PW_TAG: &str = "app_passwords";
     get,
     path = "/api/me/app-passwords",
     responses(
-        (status = 200, description = "List of the user's app passwords"),
+        (status = 200, description = "List of the user's app passwords", body = [AppPassword],
+            headers(("x-authere-ldap-password-mode" = String, description = "primary_and_app, app_only or primary_only"))),
         (status = 401, description = "Authentication required"),
     ),
     tag = APP_PW_TAG,
@@ -24,10 +25,14 @@ const APP_PW_TAG: &str = "app_passwords";
 pub async fn list_my_app_passwords(
     State(state): State<AppState>,
     auth: AuthUser,
-) -> Result<axum::Json<Vec<AppPassword>>, AppError> {
+) -> Result<(HeaderMap, axum::Json<Vec<AppPassword>>), AppError> {
     let mut conn = state.db_pool.acquire().await?;
+    // Keep the existing array response, even when creation is disabled or the list is empty.
+    let mode = ldap_password_mode(&mut conn).await?;
+    let mut headers = HeaderMap::new();
+    headers.insert("x-authere-ldap-password-mode", HeaderValue::from_static(mode.as_str()));
     let items = AppPassword::list_for_user(auth.user_id, &mut conn).await?;
-    Ok(axum::Json(items))
+    Ok((headers, axum::Json(items)))
 }
 
 #[utoipa::path(
@@ -50,8 +55,7 @@ pub async fn create_my_app_password(
 ) -> Result<(StatusCode, axum::Json<CreateAppPasswordResponse>), AppError> {
     let mut conn = state.db_pool.acquire().await?;
 
-    let ldap_cfg = load_ldap_config(&mut conn).await?;
-    if !ldap_cfg.password_mode.app_passwords_enabled() {
+    if !ldap_password_mode(&mut conn).await?.app_passwords_enabled() {
         return Err(AppError::UniqueError(
             "App passwords are disabled in the current LDAP password mode".to_string(),
         ));

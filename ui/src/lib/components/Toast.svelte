@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from './Icon.svelte';
   export interface ToastItem {
     id: string;
     message: string;
@@ -13,15 +14,15 @@
   {#each items as item (item.id)}
     <div class="toast toast-{item.variant}" role="status">
       {#if item.variant === 'success'}
-        <i class="ph ph-check-circle"></i>
+        <Icon name="check-circle" />
       {:else if item.variant === 'danger'}
-        <i class="ph ph-warning-circle"></i>
+        <Icon name="warning-circle" />
       {:else}
-        <i class="ph ph-info"></i>
+        <Icon name="info" />
       {/if}
       <span class="au-small">{item.message}</span>
       <button class="dismiss" onclick={() => onremove(item.id)} aria-label="Dismiss">
-        <i class="ph ph-x"></i>
+        <Icon name="x" />
       </button>
     </div>
   {/each}
@@ -36,6 +37,7 @@
     flex-direction: column;
     gap: var(--sp-2);
     z-index: 200;
+    max-width: min(440px, calc(100vw - 48px));
   }
 
   .toast {
@@ -55,7 +57,13 @@
   .toast-danger  { border-color: rgba(239,68,68,0.3);  color: var(--danger); }
   .toast-default { color: var(--fg-2); }
 
-  .toast span { color: var(--fg-2); flex: 1; }
+  .toast span { color: var(--fg-2); flex: 1; overflow-wrap: anywhere; }
+  @media (max-width: 639.98px) {
+    .toast-stack {
+      inset: var(--sp-3) var(--sp-3) auto;
+      max-width: none;
+    }
+  }
 
   .dismiss {
     background: none; border: none; color: var(--fg-4);

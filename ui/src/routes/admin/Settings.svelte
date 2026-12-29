@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../../lib/components/Icon.svelte';
   import { onMount } from 'svelte';
   import {
     getSettings,
@@ -11,6 +12,7 @@
     type Role,
   } from '../../lib/api';
   import { toasts } from '../../lib/toast.svelte';
+  import PageHeader from '../../lib/components/PageHeader.svelte';
   import Button from '../../lib/components/Button.svelte';
   import Input from '../../lib/components/Input.svelte';
   import Modal from '../../lib/components/Modal.svelte';
@@ -46,6 +48,14 @@
   // Restart
   let confirmRestart = $state(false);
   let restarting = $state(false);
+  let restartAccepted = $state(false);
+
+  // Navigating away during a restart must not reload the next section.
+  $effect(() => {
+    if (!restartAccepted) return;
+    const timer = setTimeout(() => window.location.reload(), 3000);
+    return () => clearTimeout(timer);
+  });
 
   onMount(async () => {
     try {
@@ -176,10 +186,9 @@
     regenerating = true;
     try {
       const { password } = await regenerateLdapBindPassword();
-      revealedPassword = password;
-      // Re-fetch so service_password_set flips true.
-      settings = await getSettings();
       confirmRegenerate = false;
+      if (settings) settings.ldap.service_password_set = true;
+      revealedPassword = password;
     } catch (err: any) {
       toasts.error(`Failed to generate: ${err.message}`);
     } finally {
@@ -193,7 +202,7 @@
       await restartService();
       confirmRestart = false;
       toasts.success('Restart initiated. The page will reload shortly.');
-      setTimeout(() => window.location.reload(), 3000);
+      restartAccepted = true;
     } catch (err: any) {
       toasts.error(`Failed to restart: ${err.message}`);
     } finally {
@@ -229,17 +238,14 @@
   });
 </script>
 
-<div class="page">
-  <header class="page-header">
-    <h1 class="au-h3">Settings</h1>
-    <p class="au-small au-fg-3">System-wide configuration.</p>
-  </header>
+<div class="au-page au-stack settings">
+  <PageHeader title="Settings" description="System-wide configuration" />
 
   {#if loading}
-    <div class="loading au-small au-fg-3">Loading…</div>
+    <div class="au-loading au-fg-4 au-small"><Icon name="circle-notch" /> Loading…</div>
   {:else if settings}
     <div class="settings-section">
-      <div class="section-title au-small font-medium au-fg-2">Registration</div>
+      <h2 class="au-h4">Registration</h2>
       <div class="settings-card">
         <div class="setting-row">
           <div class="setting-info">
@@ -263,9 +269,9 @@
     </div>
 
     <div class="settings-section">
-      <div class="section-title au-small font-medium au-fg-2">Sessions</div>
+      <h2 class="au-h4">Sessions</h2>
       <div class="settings-card">
-        <div class="setting-row">
+        <div class="setting-row expiry-row">
           <div class="setting-info">
             <span class="au-small font-medium">Session expiry</span>
             <span class="au-micro au-fg-3">
@@ -275,7 +281,7 @@
             </span>
           </div>
           <select
-            class="session-expiry-select"
+            class="au-input session-expiry-select"
             value={settings.session_expiry_seconds}
             onchange={(e) => handleSessionExpiryChange(Number((e.currentTarget as HTMLSelectElement).value))}
             disabled={saving}
@@ -295,7 +301,7 @@
     </div>
 
     <div class="settings-section">
-      <div class="section-title au-small font-medium au-fg-2">LDAP</div>
+      <h2 class="au-h4">LDAP</h2>
       <div class="settings-card">
         <div class="setting-row">
           <div class="setting-info">
@@ -400,7 +406,7 @@
     </div>
 
     <div class="settings-section">
-      <div class="section-title au-small font-medium au-fg-2">Danger zone</div>
+      <h2 class="au-h4">Danger zone</h2>
       <div class="settings-card danger-card">
         <div class="setting-row">
           <div class="setting-info">
@@ -428,7 +434,7 @@
       The service will shut down and restart. All active connections will be briefly interrupted. This page will reload automatically.
     </p>
     {#snippet actions()}
-      <Button variant="ghost" onclick={() => (confirmRestart = false)}>Cancel</Button>
+      <Button variant="secondary" onclick={() => (confirmRestart = false)}>Cancel</Button>
       <Button variant="danger" onclick={handleRestart} loading={restarting}>Restart now</Button>
     {/snippet}
   </Modal>
@@ -440,7 +446,7 @@
       The existing bind password will stop working immediately. Any LDAP clients (e.g., Jellyfin) using it will need to be reconfigured with the new password before they can bind.
     </p>
     {#snippet actions()}
-      <Button variant="ghost" onclick={() => (confirmRegenerate = false)}>Cancel</Button>
+      <Button variant="secondary" onclick={() => (confirmRegenerate = false)}>Cancel</Button>
       <Button variant="danger" onclick={doRegenerate} loading={regenerating}>Regenerate</Button>
     {/snippet}
   </Modal>
@@ -462,30 +468,11 @@
 {/if}
 
 <style>
-  .page {
-    padding: var(--sp-8);
-    max-width: 720px;
-    display: flex;
-    flex-direction: column;
-    gap: var(--sp-6);
-  }
-
-  @media (max-width: 639.98px) {
-    .page { padding: var(--sp-4); gap: var(--sp-4); }
-  }
-
-  .page-header { display: flex; flex-direction: column; gap: var(--sp-1); }
-
-  .loading { padding: var(--sp-4) 0; }
-
   .settings-section { display: flex; flex-direction: column; gap: var(--sp-2); }
 
-  .section-title {
-    font-weight: 500;
-    color: var(--fg-2);
-  }
-
+  .settings { grid-template-columns: minmax(0, 680px); }
   .settings-card {
+    overflow-wrap: anywhere;
     background: var(--bg-1);
     border: 1px solid var(--border-1);
     border-radius: var(--radius);
@@ -555,7 +542,7 @@
     border: 1px solid var(--border-1);
     border-radius: var(--radius);
     padding: var(--sp-3);
-    font-family: var(--mono, ui-monospace, monospace);
+    font-family: var(--mono);
     font-size: 12px;
     color: var(--fg-1);
     overflow-x: auto;
@@ -575,7 +562,7 @@
     background: var(--bg-2);
     border: 1px solid var(--border-1);
     border-radius: var(--radius);
-    font-family: var(--mono, ui-monospace, monospace);
+    font-family: var(--mono);
     word-break: break-all;
   }
 
@@ -583,53 +570,10 @@
     border-color: var(--danger, #EF4444);
   }
 
-  /* Mirrors the .au-input styling from Input.svelte. The class is component-
-     scoped there, so we restate the look here rather than relying on it
-     leaking globally. */
-  .session-expiry-select {
-    flex-shrink: 0;
-    min-width: 160px;
-    height: 40px;
-    padding: 0 var(--sp-8) 0 var(--sp-3);
-    background-color: var(--bg-2);
-    border: 1px solid var(--border-1);
-    border-radius: var(--radius);
-    color: var(--fg-1);
-    font-family: inherit;
-    font-size: 16px;
-    line-height: 1;
-    outline: none;
-    appearance: none;
-    -webkit-appearance: none;
-    cursor: pointer;
-    transition: border-color var(--duration-micro) var(--ease-out),
-                box-shadow var(--duration-micro) var(--ease-out);
-    /* Caret. Encoded inline so we don't depend on an asset path. */
-    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8' fill='none' stroke='%23888' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'><path d='M1 1.5l5 5 5-5'/></svg>");
-    background-repeat: no-repeat;
-    background-position: right var(--sp-3) center;
-    background-size: 12px 8px;
-  }
-
-  .session-expiry-select:hover:not(:disabled) {
-    border-color: var(--border-2);
-  }
-
-  .session-expiry-select:focus {
-    border-color: var(--border-focus);
-    box-shadow: 0 0 0 2px var(--accent-subtle) inset;
-  }
-
-  .session-expiry-select:disabled {
-    opacity: 0.45;
-    cursor: not-allowed;
-  }
-
-  @media (min-width: 640px) {
-    .session-expiry-select {
-      height: 32px;
-      font-size: 13px;
-    }
+  .session-expiry-select { width: 160px; flex-shrink: 0; }
+  @media (max-width: 639.98px) {
+    .expiry-row, .service-row { flex-direction: column; align-items: stretch; }
+    .session-expiry-select { width: 100%; }
   }
 
   /* Toggle switch */

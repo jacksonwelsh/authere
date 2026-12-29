@@ -1,10 +1,12 @@
 <script lang="ts">
+  import Icon from '../../lib/components/Icon.svelte';
   import { onMount } from 'svelte';
   import {
     getApplications, getRoles, createApplication, updateApplication, deleteApplication,
     type Application, type AppType, type CreateApplicationResponse, type Role
   } from '../../lib/api';
   import SshConfig from '../../lib/components/SshConfig.svelte';
+  import PageHeader from '../../lib/components/PageHeader.svelte';
   import Button from '../../lib/components/Button.svelte';
   import Badge from '../../lib/components/Badge.svelte';
   import Input from '../../lib/components/Input.svelte';
@@ -260,20 +262,16 @@ ${host} {
   const roleMap = $derived(Object.fromEntries(roles.map(r => [r.id, r.name])));
 </script>
 
-<div class="page">
-  <header class="page-header">
-    <div>
-      <h1 class="au-h3">Applications</h1>
-      <p class="au-micro au-fg-3">{apps.length} registered</p>
-    </div>
+<div class="au-page">
+  <PageHeader title="Applications" description="{apps.length} registered">
     <Button variant="primary" onclick={openCreate}>
-      <i class="ph ph-plus"></i> Add application
+      <Icon name="plus" /> Add application
     </Button>
-  </header>
+  </PageHeader>
 
   {#if loading}
-    <div class="page-loading au-fg-4 au-small">
-      <i class="ph ph-circle-notch spin"></i> Loading…
+    <div class="au-loading au-fg-4 au-small">
+      <Icon name="circle-notch" /> Loading…
     </div>
   {:else}
     <ResponsiveTable
@@ -307,7 +305,7 @@ ${host} {
               <Badge>{roleMap[roleId] ?? roleId}</Badge>
             {/each}
             {#if item.required_roles.length === 0}
-              <span class="au-fg-5 au-micro">{item.app_type === 'ssh' ? 'Mapped users' : 'public'}</span>
+              <span class="au-fg-3 au-micro">{item.app_type === 'ssh' ? 'Mapped users' : 'Any signed-in user'}</span>
             {/if}
           </div>
         {/if}
@@ -328,7 +326,7 @@ ${host} {
 
 {#if editApp !== null}
   <Modal title={isEditing ? 'Edit application' : 'Add application'} onclose={() => editApp = null}>
-    <div class="modal-form">
+    <div class="au-form">
       <Input label="Name" bind:value={form.name} placeholder="My App" />
       <Input label="Slug" disabled={isEditing} bind:value={form.slug} placeholder="my-app" />
 
@@ -336,7 +334,7 @@ ${host} {
         <label class="au-nano au-fg-3" for="app-type-select">Type</label>
         <select
           id="app-type-select"
-          class="type-select au-small"
+          class="au-input"
           bind:value={form.app_type}
           disabled={isEditing}
         >
@@ -345,7 +343,7 @@ ${host} {
           <option value="ssh">SSH server</option>
         </select>
         {#if isEditing}
-          <p class="au-nano au-fg-5">Type cannot be changed after creation.</p>
+          <p class="au-micro au-fg-4">Type cannot be changed after creation.</p>
         {/if}
       </div>
 
@@ -363,7 +361,7 @@ ${host} {
           <label class="au-nano au-fg-3" for="redirect-uris">Redirect URIs (one per line)</label>
           <textarea
             id="redirect-uris"
-            class="textarea au-small au-mono"
+            class="au-input"
             bind:value={form.oidc_redirect_uris}
             placeholder={`https://app.example.com/cb\nhttp://localhost:8080/cb`}
             rows="3"
@@ -373,7 +371,7 @@ ${host} {
           <label class="au-nano au-fg-3" for="post-logout-uris">Post-logout redirect URIs (optional)</label>
           <textarea
             id="post-logout-uris"
-            class="textarea au-small au-mono"
+            class="au-input"
             bind:value={form.oidc_post_logout_redirect_uris}
             placeholder={`https://app.example.com/logged-out`}
             rows="2"
@@ -392,7 +390,7 @@ ${host} {
       {/if}
 
       <div class="role-picker">
-        <p class="au-nano au-fg-3">Required roles</p>
+        <p class="au-nano au-fg-3">Required roles (any one)</p>
         <div class="role-options">
           {#each roles as role (role.id)}
             {@const checked = form.required_roles.some(entry => matchesRole(entry, role))}
@@ -428,12 +426,12 @@ ${host} {
         {#if freshClientSecret}
           <div class="secret-box">
             <p class="au-small au-fg-1">
-              <i class="ph ph-warning"></i>
+              <Icon name="warning" />
               Copy the client secret now — it will not be shown again.
             </p>
             <pre class="snippet secret-snippet au-code-sm"><code>{freshClientSecret}</code></pre>
             <Button size="sm" variant="primary" onclick={copyClientSecret}>
-              <i class="ph ph-copy"></i> Copy client secret
+              <Icon name="copy" /> Copy client secret
             </Button>
           </div>
         {/if}
@@ -463,7 +461,7 @@ ${host} {
     {#snippet actions()}
       <Button variant="secondary" onclick={closeConfig}>Close</Button>
       <Button variant="primary" onclick={copyConfig}>
-        <i class="ph ph-copy"></i> Copy config
+        <Icon name="copy" /> Copy config
       </Button>
     {/snippet}
   </Modal>
@@ -491,19 +489,6 @@ ${host} {
 {/if}
 
 <style>
-  .page { padding: var(--sp-6); max-width: 960px; margin: 0 auto; }
-  .page-header { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: var(--sp-6); gap: var(--sp-3); }
-  .page-loading { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-8); }
-
-  @media (max-width: 639.98px) {
-    .page { padding: var(--sp-4); }
-    .page-header {
-      flex-direction: column;
-      align-items: stretch;
-      margin-bottom: var(--sp-4);
-    }
-  }
-
   .config-body { display: flex; flex-direction: column; gap: var(--sp-3); }
   .snippet {
     background: var(--bg-1);
@@ -526,7 +511,6 @@ ${host} {
   }
   .secret-snippet { font-weight: 500; }
   .roles-cell { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-1); }
-  .modal-form { display: flex; flex-direction: column; gap: var(--sp-3); }
   .role-picker { display: flex; flex-direction: column; gap: var(--sp-2); }
   .role-options { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
   .role-option {
@@ -535,30 +519,9 @@ ${host} {
     border: 1px solid var(--border-1); border-radius: var(--radius);
     cursor: pointer; background: var(--bg-2); color: var(--fg-3);
   }
-  .role-option.checked { border-color: var(--accent); color: var(--accent); background: var(--accent-subtle); }
-  .role-option input { display: none; }
-  .type-picker { display: flex; flex-direction: column; gap: var(--sp-1); }
-  .type-select {
-    padding: var(--sp-2);
-    border: 1px solid var(--border-1);
-    border-radius: var(--radius);
-    background: var(--bg-1);
-    color: var(--fg-1);
-    font: inherit;
-  }
-  .type-select:disabled { opacity: 0.6; cursor: not-allowed; }
-  .field { display: flex; flex-direction: column; gap: var(--sp-1); }
-  .textarea {
-    padding: var(--sp-2);
-    border: 1px solid var(--border-1);
-    border-radius: var(--radius);
-    background: var(--bg-1);
-    color: var(--fg-1);
-    font: inherit;
-    resize: vertical;
-    min-height: 72px;
-  }
-  .textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  .role-option.checked { border-color: var(--accent); color: var(--fg-1); background: var(--accent-subtle); }
+  .role-option input { margin: 0; }
+  .type-picker, .field { display: flex; flex-direction: column; gap: var(--sp-1); }
   .public-client {
     display: flex; align-items: center; gap: var(--sp-2);
     padding: var(--sp-2);
@@ -568,6 +531,4 @@ ${host} {
     color: var(--fg-3);
     cursor: pointer;
   }
-  .spin { animation: spin 0.7s linear infinite; }
-  @keyframes spin { to { transform: rotate(360deg); } }
 </style>

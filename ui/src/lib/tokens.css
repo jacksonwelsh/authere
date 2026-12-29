@@ -36,18 +36,22 @@
   --border-1: rgba(255, 255, 255, 0.10);
   --border-2: rgba(255, 255, 255, 0.16);
   --border-focus: #3b82f6;
+  --focus-ring: #78b2ff;
 
   /* Accent */
   --accent: #3b82f6;
-  --accent-hover: #2563eb;
-  --accent-pressed: #1d4ed8;
+  --accent-fill: #2563eb;
+  --accent-hover: #1d4ed8;
+  --accent-pressed: #1e40af;
   --accent-subtle: #0b1a3a;
 
   /* Semantic */
   --success: #10b981;
   --warning: #f59e0b;
   --danger: #ef4444;
-  --danger-hover: #dc2626;
+  --danger-fill: #dc2626;
+  --danger-hover: #b91c1c;
+  --danger-pressed: #991b1b;
   --danger-subtle: #2d0a0a;
 
   /* Spacing (4px grid) */

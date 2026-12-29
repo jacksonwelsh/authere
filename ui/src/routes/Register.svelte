@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../lib/components/Icon.svelte';
   import { onMount } from 'svelte';
   import { registerUser, validateInvite, ApiError } from '../lib/api';
   import AuthCard from '../lib/components/AuthCard.svelte';
@@ -13,44 +14,21 @@
   let inviteCode = $state('');
   let error = $state('');
   let loading = $state(false);
-  let inviteValid = $state<boolean | null>(null);
-  let checkingInvite = $state(false);
+  let inviteCheck = $state<Promise<boolean> | null>(null);
 
   const passwordMismatch = $derived(
     confirmPassword.length > 0 && password !== confirmPassword
   );
 
-  onMount(async () => {
-    const params = new URLSearchParams(window.location.search);
-    const code = params.get('invite');
-    if (code) {
-      inviteCode = code;
-      checkingInvite = true;
-      try {
-        const result = await validateInvite(code);
-        inviteValid = result.valid;
-      } catch {
-        inviteValid = false;
-      } finally {
-        checkingInvite = false;
-      }
-    }
+  onMount(() => {
+    inviteCode = new URLSearchParams(window.location.search).get('invite') ?? '';
+    checkInvite();
   });
 
-  async function handleInviteBlur() {
-    if (!inviteCode) {
-      inviteValid = null;
-      return;
-    }
-    checkingInvite = true;
-    try {
-      const result = await validateInvite(inviteCode);
-      inviteValid = result.valid;
-    } catch {
-      inviteValid = false;
-    } finally {
-      checkingInvite = false;
-    }
+  function checkInvite() {
+    inviteCheck = inviteCode
+      ? validateInvite(inviteCode).then(result => result.valid).catch(() => false)
+      : null;
   }
 
   async function handleSubmit(e: SubmitEvent) {
@@ -89,111 +67,91 @@
   }
 </script>
 
-<AuthCard title="Create account" description="Fill in the details below to get started.">
-    <form onsubmit={handleSubmit} novalidate>
-      <div class="form-fields">
-        <Input
-          label="Username"
-          bind:value={username}
-          autocomplete="username"
-          autofocus
-          placeholder="you"
-        />
-        <Input
-          label="Full name"
-          bind:value={name}
-          autocomplete="name"
-          placeholder="Jane Smith"
-        />
-        <Input
-          label="Email"
-          type="email"
-          bind:value={email}
-          autocomplete="email"
-          placeholder="jane@example.com"
-        />
-        <Input
-          label="Password"
-          type="password"
-          bind:value={password}
-          autocomplete="new-password"
-          placeholder="••••••••••••"
-        />
-        <Input
-          label="Confirm password"
-          type="password"
-          bind:value={confirmPassword}
-          autocomplete="new-password"
-          placeholder="••••••••••••"
-          error={passwordMismatch ? 'Passwords do not match' : ''}
-        />
-        <div class="invite-field">
-          <Input
-            label="Invitation code"
-            bind:value={inviteCode}
-            placeholder="Optional"
-            onblur={handleInviteBlur}
-          />
-          {#if checkingInvite}
-            <span class="invite-status au-micro au-fg-3">
-              <i class="ph ph-circle-notch spin"></i> Checking…
-            </span>
-          {:else if inviteCode && inviteValid === true}
-            <span class="invite-status valid au-micro">
-              <i class="ph ph-check-circle-fill"></i> Valid invitation
-            </span>
-          {:else if inviteCode && inviteValid === false}
-            <span class="invite-status invalid au-micro">
-              <i class="ph ph-x-circle-fill"></i> Invalid or expired
-            </span>
+<AuthCard
+  title="Create account"
+  description="Choose a password with at least 12 characters."
+  onsubmit={handleSubmit}
+  {error}
+>
+  <Input
+    label="Username"
+    bind:value={username}
+    autocomplete="username"
+    autofocus
+    placeholder="you"
+  />
+  <Input
+    label="Full name"
+    bind:value={name}
+    autocomplete="name"
+    placeholder="Jane Smith"
+  />
+  <Input
+    label="Email"
+    type="email"
+    bind:value={email}
+    autocomplete="email"
+    placeholder="jane@example.com"
+  />
+  <Input
+    label="Password"
+    type="password"
+    bind:value={password}
+    autocomplete="new-password"
+    placeholder="••••••••••••"
+  />
+  <Input
+    label="Confirm password"
+    type="password"
+    bind:value={confirmPassword}
+    autocomplete="new-password"
+    placeholder="••••••••••••"
+    error={passwordMismatch ? 'Passwords do not match' : ''}
+  />
+  <div class="invite-field">
+    <Input
+      label="Invitation code"
+      bind:value={inviteCode}
+      placeholder="Enter a code if invited"
+      oninput={() => inviteCheck = null}
+      onblur={checkInvite}
+    />
+    {#if inviteCheck}
+      <span role="status" class="invite-status au-micro au-fg-3">
+        {#await inviteCheck}
+          <Icon name="circle-notch" /> Checking…
+        {:then valid}
+          {#if valid}
+            <Icon name="check-circle" class="au-success" />
+            <span class="au-success">Valid invitation</span>
+          {:else}
+            <Icon name="x-circle" class="au-danger" />
+            <span class="au-danger">Invalid or expired</span>
           {/if}
-        </div>
-      </div>
+        {/await}
+      </span>
+    {/if}
+  </div>
 
-      {#if error}
-        <div class="form-error au-small" role="alert">
-          <i class="ph ph-warning"></i>
-          {error}
-        </div>
-      {/if}
+  {#snippet actions()}
+    <Button
+      variant="primary"
+      size="lg"
+      type="submit"
+      {loading}
+      disabled={!username || !name || !password || !confirmPassword || passwordMismatch || loading}
+    >
+      Create account
+    </Button>
+  {/snippet}
 
-      <Button
-        variant="primary"
-        size="lg"
-        type="submit"
-        {loading}
-        disabled={!username || !name || !password || !confirmPassword || passwordMismatch || loading}
-      >
-        Create account
-      </Button>
-    </form>
-
-    <footer class="auth-footer au-small au-fg-3">
-      Already have an account?
-      <a href="/login" class="au-link">Sign in</a>
-    </footer>
+  {#snippet footer()}
+    Already have an account?
+    <a href="/login">Sign in</a>
+  {/snippet}
 </AuthCard>
 
 <style>
-  form {
-    display: flex;
-    flex-direction: column;
-    gap: var(--sp-4);
-  }
-
-  .form-fields { display: flex; flex-direction: column; gap: var(--sp-3); }
-
-  .form-error {
-    display: flex;
-    align-items: center;
-    gap: var(--sp-2);
-    color: var(--danger);
-    background: var(--danger-subtle);
-    border: 1px solid rgba(239,68,68,0.2);
-    border-radius: var(--radius);
-    padding: var(--sp-2) var(--sp-3);
-  }
-
   .invite-field { display: flex; flex-direction: column; gap: var(--sp-1); }
 
   .invite-status {
@@ -202,17 +160,4 @@
     gap: var(--sp-1);
     padding-left: var(--sp-1);
   }
-
-  .invite-status.valid { color: var(--success, #22c55e); }
-  .invite-status.invalid { color: var(--danger); }
-
-  @keyframes spin { to { transform: rotate(360deg); } }
-  .spin { display: inline-block; animation: spin 0.8s linear infinite; }
-
-  .auth-footer { text-align: center; }
-
-  .au-link { color: var(--accent); text-decoration: none; }
-  .au-link:hover { text-decoration: underline; }
-
-  :global(.btn-lg) { width: 100%; justify-content: center; }
 </style>

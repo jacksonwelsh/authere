@@ -21,8 +21,15 @@ test('account — updates profile and reflects the change', async ({
 
   const nameField = page.getByLabel('Full name');
   await nameField.fill('Renamed Account User');
+  await page.getByLabel('Username').fill('acct_renamed');
   await page.getByRole('button', { name: /save changes/i }).click();
   await expect(page.getByRole('status')).toContainText(/profile updated/i);
+  const nav = page.getByRole('navigation', { name: 'Primary' });
+  await expect(nav.getByRole('link', { name: 'acct_renamed' })).toBeVisible();
+  await page.getByRole('link', { name: 'Manage credentials' }).click();
+  await expect(page).toHaveURL(`${appURL}/credentials`);
+  await nav.getByRole('link', { name: 'Account', exact: true }).click();
+  await expect(nameField).toHaveValue('Renamed Account User');
 
   await page.reload();
   await expect(page.getByLabel('Full name')).toHaveValue('Renamed Account User');

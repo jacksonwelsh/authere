@@ -38,4 +38,25 @@ test('credentials — app password create + reveal-once', async ({
   // Dismissing the reveal drops the plaintext from the DOM.
   await reveal.getByRole('button', { name: /^done$/i }).click();
   await expect(page.locator('code', { hasText: code })).toHaveCount(0);
+
+  // A non-admin sees the saved credential after a reload, without its plaintext.
+  await page.reload();
+  const saved = page.getByRole('listitem').filter({ hasText: 'Jellyfin' });
+  await expect(saved.getByRole('button', { name: 'Revoke' })).toBeVisible();
+  await expect(page.locator('code', { hasText: code })).toHaveCount(0);
+
+  const settings = await (await adminRequest.get('/api/settings', { failOnStatusCode: true })).json();
+  const setMode = (password_mode: string) => adminRequest.patch('/api/settings', {
+    data: { ldap: { password_mode } }, failOnStatusCode: true,
+  });
+  await setMode('primary_only');
+  try {
+    await page.reload();
+    await expect(page.getByText(/administrator has disabled app passwords/i)).toBeVisible();
+    await expect(page.getByRole('button', { name: /new app password/i })).toHaveCount(0);
+    await saved.getByRole('button', { name: 'Revoke' }).click();
+    await expect(saved).toHaveCount(0);
+  } finally {
+    await setMode(settings.ldap.password_mode);
+  }
 });

@@ -150,7 +150,7 @@ AuthorizedKeysCommandUser authere-ssh</pre>
         </section>
         <section>
           <label class="au-h4" for="ssh-mode">Automatic mapping</label>
-          <select id="ssh-mode" bind:value={mode} disabled={busy}>
+          <select class="au-input" id="ssh-mode" bind:value={mode} disabled={busy}>
             <option value="off">Off · manual mappings only</option>
             <option value="ssh">OpenSSH · host allowlist</option>
             <option value="sftp">SFTP · new virtual accounts</option>
@@ -185,7 +185,7 @@ AuthorizedKeysCommandUser authere-ssh</pre>
           <div class="inputs">
             <div>
               <label class="au-nano au-fg-3" for="ssh-user">Authere user</label>
-              <select id="ssh-user" bind:value={userId} disabled={busy}>
+              <select class="au-input" id="ssh-user" bind:value={userId} disabled={busy}>
                 <option value="">Select a user</option>
                 {#each users as user (user.id)}
                   <option value={user.id} disabled={user.active === false}>{user.username} · {user.name}{user.active === false ? ' (inactive)' : ''}</option>
@@ -232,24 +232,8 @@ AuthorizedKeysCommandUser authere-ssh</pre>
   .mapping { justify-content: space-between; padding-left: var(--sp-2); background: var(--bg-1); border-radius: var(--radius); }
   .inputs { display: grid; gap: var(--sp-2); grid-template-columns: repeat(2, minmax(0, 1fr)); }
   label { display: block; margin-bottom: var(--sp-1); }
-  select {
-    width: 100%;
-    height: 32px;
-    padding: 0 var(--sp-8) 0 var(--sp-3);
-    appearance: none;
-    background: var(--bg-2) url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8' fill='none' stroke='%23b4bcd0' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'><path d='M1 1.5l5 5 5-5'/></svg>") no-repeat right var(--sp-3) center / 12px 8px;
-    border: 1px solid var(--border-1);
-    border-radius: var(--radius);
-    color: var(--fg-1);
-    font-size: 13px;
-    text-overflow: ellipsis;
-  }
-  @media (forced-colors: active) {
-    select { appearance: auto; background-image: none; padding-inline: var(--sp-3); }
-  }
   .warning { color: var(--warning); }
   @media (max-width: 639.98px) {
     .inputs { grid-template-columns: minmax(0, 1fr); }
-    select { height: 40px; font-size: 16px; }
   }
 </style>

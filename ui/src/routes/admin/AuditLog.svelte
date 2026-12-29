@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../../lib/components/Icon.svelte';
   import { onMount } from 'svelte';
   import {
     downloadAuditExport,
@@ -7,12 +8,12 @@
     type AuditEntry,
     type AuditLogQuery,
   } from '../../lib/api';
+  import PageHeader from '../../lib/components/PageHeader.svelte';
   import Button from '../../lib/components/Button.svelte';
   import Badge from '../../lib/components/Badge.svelte';
   import CopyId from '../../lib/components/CopyId.svelte';
   import Input from '../../lib/components/Input.svelte';
   import Modal from '../../lib/components/Modal.svelte';
-  import { toasts } from '../../lib/toast.svelte';
 
   const PAGE_SIZE = 50;
 
@@ -20,6 +21,8 @@
   let total = $state(0);
   let page = $state(0); // 0-indexed
   let loading = $state(true);
+  let loadFailed = $state(false);
+  let latestRequest = 0;
   let selected = $state<AuditEntry | null>(null);
 
   // Filter inputs — bound to controls, applied on "Apply". Kept separate from
@@ -27,39 +30,51 @@
   let eventTypes = $state<string[]>([]);
   let filterEventType = $state<string>('');
   let filterActor = $state<string>('');
-  let filterUser = $state<string>('');
+  let filterUser = $state(new URLSearchParams(location.search).get('user_id') ?? '');
   let filterSince = $state<string>(''); // datetime-local "YYYY-MM-DDTHH:MM"
   let filterUntil = $state<string>('');
 
   // Active filters currently applied to the query. Diverges from the inputs
   // between typing and clicking "Apply".
   let active = $state<AuditLogQuery>({});
+  let filtersOpen = $state(false);
+  const filterCount = $derived(Object.values(active).filter(v => v !== undefined).length);
 
   const totalPages = $derived(Math.max(1, Math.ceil(total / PAGE_SIZE)));
 
-  onMount(async () => {
+  onMount(() => {
+    if (filterUser) active = { user_id: filterUser };
+    void load();
+    void loadEventTypes();
+  });
+
+  async function loadEventTypes() {
     try {
       eventTypes = await getAuditEventTypes();
     } catch {
       // Non-fatal; filter dropdown just shows empty.
     }
-    await load();
-  });
+  }
 
   async function load() {
+    const request = ++latestRequest;
     loading = true;
+    loadFailed = false;
     try {
       const resp = await getAuditLog({
         ...active,
         limit: PAGE_SIZE,
         offset: page * PAGE_SIZE,
       });
+      if (request !== latestRequest) return;
       entries = resp.entries;
       total = resp.total;
     } catch {
-      toasts.error('Failed to load audit log.');
+      if (request !== latestRequest) return;
+      loadFailed = true;
+      if (filterCount) filtersOpen = true;
     } finally {
-      loading = false;
+      if (request === latestRequest) loading = false;
     }
   }
 
@@ -83,7 +98,13 @@
       since: localDatetimeToUnix(filterSince),
       until: localDatetimeToUnix(filterUntil),
     };
+    // Keep links opened from User details accurate after changing or clearing the user.
+    const url = new URL(location.href);
+    if (active.user_id) url.searchParams.set('user_id', active.user_id);
+    else url.searchParams.delete('user_id');
+    history.replaceState(history.state, '', url);
     page = 0;
+    filtersOpen = false;
     load();
   }
 
@@ -93,9 +114,7 @@
     filterUser = '';
     filterSince = '';
     filterUntil = '';
-    active = {};
-    page = 0;
-    load();
+    applyFilters();
   }
 
   function goToPage(p: number) {
@@ -109,7 +128,7 @@
   }
 
   function formatTime(ts: number) {
-    return new Date(ts * 1000).toISOString().replace('T', ' ').replace('Z', ' UTC');
+    return new Date(ts * 1000).toISOString().slice(0, 19).replace('T', ' ');
   }
 
   function eventVariant(type: string): 'success' | 'danger' | 'warning' | 'default' {
@@ -162,26 +181,31 @@
   }
 </script>
 
-<div class="page">
-  <header class="page-header">
-    <div>
-      <h1 class="au-h3">Audit log</h1>
-      <p class="au-micro au-fg-3">Append-only security event feed · {total.toLocaleString()} events</p>
-    </div>
+<div class="au-page">
+  <PageHeader title="Audit log" description={loadFailed ? 'Events unavailable' : `${total.toLocaleString()} ${total === 1 ? 'event' : 'events'}`}>
     <div class="header-actions">
-      <Button variant="secondary" onclick={() => exportAs('csv')} disabled={total === 0}>
-        <i class="ph ph-download-simple"></i> CSV
+      <Button variant="secondary" onclick={() => exportAs('csv')} disabled={loading || loadFailed || total === 0}>
+        <Icon name="download-simple" /> CSV
       </Button>
-      <Button variant="secondary" onclick={() => exportAs('json')} disabled={total === 0}>
-        <i class="ph ph-download-simple"></i> JSON
+      <Button variant="secondary" onclick={() => exportAs('json')} disabled={loading || loadFailed || total === 0}>
+        <Icon name="download-simple" /> JSON
       </Button>
       <Button variant="secondary" onclick={() => load()}>
-        <i class="ph ph-arrow-clockwise"></i> Refresh
+        <Icon name="arrow-clockwise" /> Refresh
       </Button>
     </div>
-  </header>
+  </PageHeader>
 
-  <div class="filters">
+  <button
+    type="button" class="filter-toggle"
+    aria-expanded={filtersOpen} aria-controls="audit-filters"
+    onclick={() => filtersOpen = !filtersOpen}
+  >
+    <Icon name="funnel" />
+    Filters{filterCount ? ` (${filterCount})` : ''}
+    <Icon name={filtersOpen ? 'caret-up' : 'caret-down'} />
+  </button>
+  <div class="filters" class:expanded={filtersOpen} id="audit-filters">
     <div class="field">
       <label class="field-label au-nano" for="filter-event-type">Event type</label>
       <select
@@ -212,28 +236,30 @@
     </div>
     <div class="filter-input">
       <Input
-        label="From"
+        label="From (local time)"
         type="datetime-local"
         bind:value={filterSince}
       />
     </div>
     <div class="filter-input">
       <Input
-        label="To"
+        label="To (local time)"
         type="datetime-local"
         bind:value={filterUntil}
       />
     </div>
     <div class="filter-actions">
-      <Button onclick={applyFilters}>Apply</Button>
+      <Button variant="primary" onclick={applyFilters}>Apply</Button>
       <Button variant="secondary" onclick={clearFilters}>Clear</Button>
     </div>
   </div>
 
   {#if loading}
-    <div class="page-loading au-fg-4 au-small">
-      <i class="ph ph-circle-notch spin"></i> Loading…
+    <div class="au-loading au-fg-4 au-small">
+      <Icon name="circle-notch" /> Loading…
     </div>
+  {:else if loadFailed}
+    <p class="au-small" role="alert">Could not load events. Check the filters and try Refresh.</p>
   {:else}
     <div class="table-wrap">
       <table>
@@ -253,12 +279,19 @@
             <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_noninteractive_element_interactions -->
             <tr
               class:clickable
-              onclick={clickable ? () => { selected = entry; } : undefined}
+              onclick={clickable ? (e) => { if (!(e.target as Element).closest('button')) selected = entry; } : undefined}
               title={clickable ? 'Click to view actor details' : undefined}
             >
               <td class="au-code-sm au-mono au-fg-3 au-tabular" data-label="Time (UTC)">{formatTime(entry.timestamp)}</td>
               <td data-label="Event">
-                <Badge variant={eventVariant(entry.event_type)}>{entry.event_type}</Badge>
+                {#if clickable}
+                  <button class="event-button" aria-label="View {entry.event_type} details" onclick={() => selected = entry}>
+                    <Badge variant={eventVariant(entry.event_type)}>{entry.event_type}</Badge>
+                    <Icon name="caret-right" />
+                  </button>
+                {:else}
+                  <Badge variant={eventVariant(entry.event_type)}>{entry.event_type}</Badge>
+                {/if}
               </td>
               <td data-label="User">
                 {#if ud.id}
@@ -266,11 +299,11 @@
                 {:else if ud.label === '—'}
                   <span class="au-code-sm au-fg-4">—</span>
                 {:else}
-                  <span class="au-code-sm" class:au-fg-4={ud.ghost}>{ud.label}</span>{#if ud.ghost}<span class="ghost-label au-micro au-fg-4"> (nonexistent)</span>{/if}
+                  <span class="au-code-sm" class:au-fg-4={ud.ghost}>{ud.label}{#if ud.ghost}<span class="ghost-label au-micro au-fg-4"> (nonexistent)</span>{/if}</span>
                 {/if}
               </td>
               <td class="au-code-sm au-fg-3" data-label="IP">{entry.ip_address ?? '—'}</td>
-              <td class="ua-cell au-small au-fg-4" data-label="User agent">{entry.user_agent ?? '—'}</td>
+              <td class="ua-cell au-small au-fg-4" data-label="User agent" title={entry.user_agent ?? undefined}>{entry.user_agent ?? '—'}</td>
             </tr>
           {/each}
           {#if entries.length === 0}
@@ -287,7 +320,7 @@
           disabled={page === 0}
           onclick={() => goToPage(page - 1)}
         >
-          <i class="ph ph-caret-left"></i> Prev
+          <Icon name="caret-left" /> Prev
         </Button>
         <ol class="pages">
           {#each pageWindow(page, totalPages - 1) as token, i (i)}
@@ -313,7 +346,7 @@
           disabled={page >= totalPages - 1}
           onclick={() => goToPage(page + 1)}
         >
-          Next <i class="ph ph-caret-right"></i>
+          Next <Icon name="caret-right" />
         </Button>
       </nav>
     {/if}
@@ -327,7 +360,7 @@
       <dd><Badge variant={eventVariant(selected.event_type)}>{selected.event_type}</Badge></dd>
 
       <dt>Time</dt>
-      <dd class="au-code-sm au-mono">{formatTime(selected.timestamp)}</dd>
+      <dd class="au-code-sm au-mono">{formatTime(selected.timestamp)} UTC</dd>
 
       <dt>Target user</dt>
       <dd class="au-code-sm">
@@ -372,14 +405,12 @@
 {/if}
 
 <style>
-  .page { padding: var(--sp-6); max-width: 1120px; margin: 0 auto; }
-  .page-header { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: var(--sp-6); gap: var(--sp-3); }
   .header-actions { display: flex; gap: var(--sp-2); flex-wrap: wrap; }
-  .page-loading { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-8); }
+  .filter-toggle { display: none; }
 
   .filters {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: var(--sp-3);
     padding: var(--sp-3);
     margin-bottom: var(--sp-4);
@@ -388,31 +419,16 @@
     background: var(--bg-1);
     align-items: end;
   }
+  @media (min-width: 1380px) {
+    .filters { grid-template-columns: repeat(3, minmax(0, 1fr)) repeat(2, 200px) auto; }
+  }
   .filter-input, .field { min-width: 0; }
   .field { display: flex; flex-direction: column; gap: var(--sp-1); }
   .field-label { color: var(--fg-3); letter-spacing: 0.06em; }
-  .au-input {
-    height: 40px;
-    padding: 0 var(--sp-3);
-    background: var(--bg-2);
-    border: 1px solid var(--border-1);
-    border-radius: var(--radius);
-    color: var(--fg-1);
-    font-family: inherit;
-    font-size: 16px;
-    outline: none;
-    transition: border-color var(--duration-micro) var(--ease-out);
-    width: 100%;
-  }
-  @media (min-width: 640px) {
-    .au-input { height: 32px; font-size: 13px; }
-  }
-  .au-input:hover:not(:disabled) { border-color: var(--border-2); }
-  .au-input:focus { border-color: var(--border-focus); box-shadow: 0 0 0 2px var(--accent-subtle) inset; }
   .filter-actions { display: flex; gap: var(--sp-2); align-items: end; }
 
   .table-wrap { border: 1px solid var(--border-0); border-radius: var(--radius); overflow-x: auto; }
-  table { width: 100%; border-collapse: collapse; font-size: 13px; min-width: 700px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
   thead th {
     height: 32px; padding: 0 var(--sp-3); text-align: left;
     background: var(--bg-1); color: var(--fg-4);
@@ -424,18 +440,35 @@
   tbody tr:hover { background: var(--bg-1); }
   tbody tr.clickable { cursor: pointer; }
   td { padding: 0 var(--sp-3); white-space: nowrap; }
-  .col-time { width: 220px; }
+  .col-time { width: 174px; }
   .col-event { width: 200px; }
   .col-user { width: 140px; }
   .col-ip { width: 140px; }
-  .ua-cell { overflow: hidden; text-overflow: ellipsis; max-width: 280px; }
+  .ua-cell { overflow: hidden; text-overflow: ellipsis; max-width: 0; }
+  @media (min-width: 640px) and (max-width: 1151.98px) {
+    thead th, td { padding-inline: var(--sp-2); }
+    .col-user, .col-ip { width: auto; }
+    td { white-space: normal; overflow-wrap: anywhere; }
+    .ua-cell { white-space: nowrap; }
+  }
+  .event-button {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sp-1);
+    background: none;
+    border: none;
+    color: var(--fg-4);
+    cursor: pointer;
+    padding-block: var(--sp-1);
+  }
+  .clickable:hover .event-button { color: var(--fg-1); }
   .empty-row { padding: var(--sp-8) !important; text-align: center; }
 
   .pager {
     display: flex; align-items: center; justify-content: center;
     gap: var(--sp-2); padding: var(--sp-4); flex-wrap: wrap;
   }
-  .pages { display: flex; list-style: none; gap: 2px; padding: 0; margin: 0; }
+  .pages { display: flex; flex-wrap: wrap; justify-content: center; list-style: none; gap: 2px; padding: 0; margin: 0; }
   .page-btn {
     min-width: 32px;
     height: 32px;
@@ -458,8 +491,6 @@
   }
   .gap { padding: 0 var(--sp-2); color: var(--fg-4); font-family: 'IBM Plex Mono', monospace; }
 
-  .spin { animation: spin 0.7s linear infinite; }
-  @keyframes spin { to { transform: rotate(360deg); } }
   .ghost-label { font-style: italic; }
   .detail-list { display: grid; grid-template-columns: 120px 1fr; gap: var(--sp-2) var(--sp-4); margin: 0; }
   .detail-list dt { color: var(--fg-4); font-size: 11px; font-weight: 500; text-transform: uppercase; letter-spacing: 0.06em; display: flex; align-items: center; }
@@ -467,14 +498,24 @@
   .detail-json { white-space: pre-wrap; background: var(--bg-1); border: 1px solid var(--border-0); border-radius: var(--radius); padding: var(--sp-2); align-items: flex-start; }
 
   @media (max-width: 639.98px) {
-    .page { padding: var(--sp-4); }
-    .page-header {
-      flex-direction: column;
-      align-items: stretch;
-      gap: var(--sp-3);
-      margin-bottom: var(--sp-4);
+    .filter-toggle {
+      display: flex;
+      align-items: center;
+      gap: var(--sp-2);
+      width: 100%;
+      height: 44px;
+      padding-inline: var(--sp-3);
+      margin-bottom: var(--sp-3);
+      background: var(--bg-1);
+      border: 1px solid var(--border-1);
+      border-radius: var(--radius);
+      color: var(--fg-2);
+      font-size: 14px;
+      cursor: pointer;
     }
-    .filters { grid-template-columns: 1fr; }
+    .filter-toggle :global(.au-icon:last-child) { margin-left: auto; }
+    .filters { grid-template-columns: minmax(0, 1fr); }
+    .filters:not(.expanded) { display: none; }
 
     /* Collapse table into a stack of cards. */
     .table-wrap { border: none; overflow: visible; }
@@ -492,19 +533,25 @@
     tbody tr:hover { background: var(--bg-1); }
     tbody tr td {
       white-space: normal;
-      padding: var(--sp-1) 0;
-      display: flex;
-      flex-direction: column;
-      gap: 2px;
+      padding: 2px 0;
+      display: grid;
+      grid-template-columns: 84px minmax(0, 1fr);
+      justify-items: start;
+      align-items: baseline;
+      gap: var(--sp-2);
+      overflow-wrap: anywhere;
     }
     tbody tr td::before {
       content: attr(data-label);
-      font-family: 'IBM Plex Mono', monospace;
+      font-family: 'IBM Plex Sans', sans-serif;
       font-size: 11px;
       text-transform: uppercase;
       letter-spacing: 0.08em;
       color: var(--fg-4);
     }
+    .event-button { max-width: 100%; padding: 0; text-align: left; }
+    td :global(.badge) { height: auto; min-height: 18px; max-width: 100%; white-space: normal; }
+    .detail-list { grid-template-columns: minmax(0, 1fr); }
     .ua-cell { max-width: none; }
     .col-time, .col-event, .col-user, .col-ip { width: auto; }
   }

@@ -1,6 +1,9 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
-  import { getMe, type Me } from './lib/api';
+  import { onMount, tick } from 'svelte';
+  import { getMe, type Me, type User } from './lib/api';
+  import { consoleLink, consolePage } from './lib/navigation';
+  import Button from './lib/components/Button.svelte';
+  import Icon from './lib/components/Icon.svelte';
   import Shell from './lib/components/Shell.svelte';
   import Toast from './lib/components/Toast.svelte';
   import { toasts } from './lib/toast.svelte';
@@ -17,53 +20,29 @@
   import Settings from './routes/admin/Settings.svelte';
   import Invitations from './routes/admin/Invitations.svelte';
 
-  type Page = 'login' | 'register' | 'reset-password' | 'users' | 'roles' | 'applications' | 'audit' | 'settings' | 'invitations' | 'account' | 'credentials';
-
   let me = $state<Me | null>(null);
-  let ready = $state(false);
+  let current = $state(new URL(window.location.href));
+  const page = $derived(consolePage(current.pathname) ?? 'users');
+  let profileStatus = $state<'ready' | 'loading' | 'failed'>('ready');
 
-  // Simple client-side routing from pathname
-  function parsePage(): Page {
-    const p = window.location.pathname;
-    if (p.startsWith('/admin/roles'))        return 'roles';
-    if (p.startsWith('/admin/applications')) return 'applications';
-    if (p.startsWith('/admin/audit'))        return 'audit';
-    if (p.startsWith('/admin/settings'))     return 'settings';
-    if (p.startsWith('/admin/invitations'))  return 'invitations';
-    if (p.startsWith('/admin'))              return 'users';
-    if (p.startsWith('/register'))           return 'register';
-    if (p === '/reset-password')             return 'reset-password';
-    if (p.startsWith('/account'))            return 'account';
-    if (p.startsWith('/credentials'))        return 'credentials';
-    return 'login';
+  function signedInLocation(user: Me) {
+    const isAdmin = user.roles.includes('admin');
+    if (location.pathname === '/' || (!isAdmin && location.pathname.startsWith('/admin'))) {
+      history.replaceState(null, '', isAdmin ? '/admin' : '/account');
+    }
+    return new URL(location.href);
   }
 
-  let page = $state<Page>(parsePage());
-
   onMount(async () => {
-    // Root — redirect based on role
-    if (window.location.pathname === '/') {
-      try {
-        const meData = await getMe();
-        window.location.href = meData.roles.includes('admin') ? '/admin' : '/account';
-      } catch {
-        window.location.href = '/login';
-      }
+    if (['/login', '/register', '/reset-password'].includes(location.pathname)) return;
+    try {
+      me = await getMe();
+      current = signedInLocation(me);
+    } catch {
+      const redirectUri = encodeURIComponent(location.pathname + location.search);
+      location.href = `/login?redirect_uri=${redirectUri}`;
       return;
     }
-
-    const publicPages: Page[] = ['login', 'register', 'reset-password'];
-    if (!publicPages.includes(page)) {
-      try {
-        me = await getMe();
-      } catch {
-        // Not authenticated — redirect to login
-        const redirectUri = encodeURIComponent(window.location.pathname + window.location.search);
-        window.location.href = `/login?redirect_uri=${redirectUri}`;
-        return;
-      }
-    }
-    ready = true;
 
     if (sessionStorage.getItem('authere:registrationSuccess') === '1') {
       sessionStorage.removeItem('authere:registrationSuccess');
@@ -71,23 +50,74 @@
     }
   });
 
-  // Handle browser back/forward
-  function onpopstate() { page = parsePage(); }
+  function onupdated(user: User) {
+    if (me && me.user_id === user.id) {
+      me = { ...me, username: user.username, name: user.name, email: user.email };
+    }
+  }
+
+  // Account's data is /me itself. Other pages load their own protected data
+  // immediately, without a second round trip to check the session first.
+  async function checkSession(loadProfile = false) {
+    if (!me) return;
+    const target = current;
+    if (loadProfile) profileStatus = 'loading';
+    try {
+      const fresh = await getMe();
+      if (fresh.user_id !== me.user_id || fresh.roles.includes('admin') !== me.roles.includes('admin')) {
+        // Another tab signed in as someone else, or the user's access changed.
+        location.reload();
+        return;
+      }
+      if (loadProfile && current === target) {
+        me = fresh;
+        profileStatus = 'ready';
+      }
+    } catch {
+      // The API client handles expired sessions. A failed background check
+      // shouldn't discard an in-progress edit on a flaky connection.
+      if (loadProfile && current === target) profileStatus = 'failed';
+    }
+  }
+
+  async function showLocation() {
+    if (!me) return;
+    current = signedInLocation(me);
+    if (page === 'account') void checkSession(true);
+    // Let any closing dialog or mobile drawer finish restoring focus first.
+    await tick();
+    const main = document.querySelector('main');
+    if (main) {
+      main.scrollTop = 0;
+      main.focus({ preventScroll: true });
+    }
+  }
+
+  function onclick(event: MouseEvent) {
+    if (!me) return;
+    const url = consoleLink(event);
+    if (!url) return;
+    event.preventDefault();
+    if (url.href === location.href) return;
+    history.pushState(null, '', url.href);
+    void showLocation();
+  }
 </script>
 
-<svelte:window {onpopstate} />
+<svelte:window {onclick} onpopstate={showLocation} />
+<svelte:document onvisibilitychange={() => { if (!document.hidden) void checkSession(); }} />
 
-{#if ready}
-  {#if page === 'login'}
-    <Login />
-  {:else if page === 'register'}
-    <Register />
-  {:else if page === 'reset-password'}
-    <ResetPassword />
-  {:else}
-    <Shell activePage={page} username={me?.username ?? ''} roles={me?.roles ?? []}>
+{#if current.pathname === '/login'}
+  <Login />
+{:else if current.pathname === '/register'}
+  <Register />
+{:else if current.pathname === '/reset-password'}
+  <ResetPassword />
+{:else if me}
+  <Shell activePage={page} username={me.username} roles={me.roles}>
+    {#key current}
       {#if page === 'users'}
-        <Users />
+        <Users {onupdated} />
       {:else if page === 'roles'}
         <Roles />
       {:else if page === 'applications'}
@@ -99,12 +129,21 @@
       {:else if page === 'invitations'}
         <Invitations />
       {:else if page === 'account'}
-        <Account me={me!} />
+        {#if profileStatus === 'loading'}
+          <p class="au-loading au-fg-3" role="status"><Icon name="circle-notch" /> Loading profile…</p>
+        {:else if profileStatus === 'failed'}
+          <div class="au-loading">
+            <p role="alert" class="au-small">Could not load profile.</p>
+            <Button onclick={() => checkSession(true)}>Try again</Button>
+          </div>
+        {:else}
+          <Account {me} {onupdated} />
+        {/if}
       {:else if page === 'credentials'}
         <Credentials />
       {/if}
-    </Shell>
-  {/if}
+    {/key}
+  </Shell>
 {/if}
 
 <Toast items={toasts.items} onremove={(id) => toasts.remove(id)} />

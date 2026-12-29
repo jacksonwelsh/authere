@@ -1,6 +1,8 @@
 <script lang="ts">
+  import Icon from '../lib/components/Icon.svelte';
   import { login, lookupForwardApp, ApiError } from '../lib/api';
   import { sanitizeLoginRedirect } from '../lib/redirect';
+  import AuthCard from '../lib/components/AuthCard.svelte';
   import Button from '../lib/components/Button.svelte';
   import Input from '../lib/components/Input.svelte';
   import { supportsPasskeys, signInWithPasskey, passkeyError } from '../lib/passkeys';
@@ -99,137 +101,72 @@
   }
 </script>
 
-<div class="auth-bg au-dotgrid">
-  <div class="auth-shell">
-    <header class="auth-header">
-      <div class="auth-logo">
-        <svg width="28" height="28" viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg">
-          <rect width="28" height="28" rx="4" fill="#3B82F6" fill-opacity="0.15"/>
-          <path d="M14 5L21 9.5v9L14 23l-7-4.5v-9L14 5z" stroke="#3B82F6" stroke-width="1.5" stroke-linejoin="round" fill="none"/>
-          <circle cx="14" cy="14" r="2.5" fill="#3B82F6"/>
-        </svg>
-        <span class="au-h4">authere</span>
-      </div>
-      <h1 class="au-h3">Sign in</h1>
-      {#if appName}
-        <p class="au-small au-fg-3">Sign in to continue to {appName}.</p>
-      {/if}
-    </header>
+{#snippet passkey()}
+  <Button
+    variant={mfaRequired ? 'secondary' : 'primary'}
+    size="lg"
+    onclick={handlePasskey}
+    loading={passkeyLoading}
+    disabled={loading}
+  >
+    {#if !passkeyLoading}<Icon name="key" />{/if}
+    Sign in with a passkey
+  </Button>
+{/snippet}
 
+<AuthCard
+  title={mfaRequired ? 'Verify your identity' : 'Sign in'}
+  description={appName ? `Sign in to continue to ${appName}.` : undefined}
+  onsubmit={handleSubmit}
+  {error}
+>
+  {#if !mfaRequired}
     {#if passkeysSupported}
-      <Button variant="primary" size="lg" onclick={handlePasskey} loading={passkeyLoading} disabled={loading}>
-        {#if !passkeyLoading}<i class="ph ph-key" aria-hidden="true"></i>{/if}
-        Sign in with a passkey
-      </Button>
+      <div class="passkey">{@render passkey()}</div>
     {/if}
+    <Input
+      label="Username"
+      bind:value={username}
+      autocomplete="username"
+      autofocus
+      placeholder="you"
+    />
+    <Input
+      label="Password"
+      type="password"
+      bind:value={password}
+      autocomplete="current-password"
+      placeholder="••••••••••••"
+    />
+  {:else}
+    <p class="au-small au-fg-3">
+      Enter the 6-digit code from your authenticator app, or a recovery code if you've
+      lost your device.
+    </p>
+    <Input
+      label="Authentication code"
+      bind:value={totpCode}
+      autocomplete="one-time-code"
+      autofocus
+      placeholder="123456"
+    />
+  {/if}
 
-    <form onsubmit={handleSubmit} novalidate>
-      <div class="form-fields">
-        {#if !mfaRequired}
-          <Input
-            label="Username"
-            bind:value={username}
-            autocomplete="username"
-            autofocus
-            placeholder="you"
-          />
-          <Input
-            label="Password"
-            type="password"
-            bind:value={password}
-            autocomplete="current-password"
-            placeholder="••••••••••••"
-          />
-        {:else}
-          <p class="au-small au-fg-3">
-            Enter the 6-digit code from your authenticator app, or a recovery code if you've
-            lost your device.
-          </p>
-          <Input
-            label="Authentication code"
-            bind:value={totpCode}
-            autocomplete="one-time-code"
-            autofocus
-            placeholder="123456"
-          />
-        {/if}
-      </div>
-
-      {#if error}
-        <div class="form-error au-small" role="alert">
-          <i class="ph ph-warning"></i>
-          {error}
-        </div>
-      {/if}
-
-      {#if !mfaRequired}
-        <Button variant={passkeysSupported ? 'secondary' : 'primary'} size="lg" type="submit" loading={loading && !passkeyLoading} disabled={!username || !password || loading}>
-          Sign in
-        </Button>
-      {:else}
-        <Button variant="primary" size="lg" type="submit" {loading} disabled={!totpCode || loading}>
-          Verify
-        </Button>
-      {/if}
-    </form>
-  </div>
-</div>
+  {#snippet actions()}
+    {#if !mfaRequired}
+      <Button variant={passkeysSupported ? 'secondary' : 'primary'} size="lg" type="submit"
+        loading={loading && !passkeyLoading} disabled={!username || !password || loading}>
+        Sign in
+      </Button>
+    {:else}
+      <Button variant="primary" size="lg" type="submit" loading={loading && !passkeyLoading} disabled={!totpCode || loading}>
+        Verify
+      </Button>
+      {#if passkeysSupported}{@render passkey()}{/if}
+    {/if}
+  {/snippet}
+</AuthCard>
 
 <style>
-  .auth-bg {
-    min-height: 100%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: var(--sp-8);
-    background-color: var(--bg-0);
-  }
-
-  .auth-shell {
-    width: 100%;
-    max-width: 400px;
-    background: var(--bg-1);
-    border: 1px solid var(--border-1);
-    border-radius: var(--radius);
-    padding: var(--sp-8);
-    display: flex;
-    flex-direction: column;
-    gap: var(--sp-6);
-  }
-
-  @media (max-width: 639.98px) {
-    .auth-bg { padding: var(--sp-4); }
-    .auth-shell { padding: var(--sp-6) var(--sp-4); }
-  }
-
-  .auth-header { display: flex; flex-direction: column; gap: var(--sp-2); }
-
-  .auth-logo {
-    display: flex;
-    align-items: center;
-    gap: var(--sp-2);
-    color: var(--fg-1);
-    margin-bottom: var(--sp-2);
-  }
-
-  form {
-    display: flex;
-    flex-direction: column;
-    gap: var(--sp-4);
-  }
-
-  .form-fields { display: flex; flex-direction: column; gap: var(--sp-3); }
-
-  .form-error {
-    display: flex;
-    align-items: center;
-    gap: var(--sp-2);
-    color: var(--danger);
-    background: var(--danger-subtle);
-    border: 1px solid rgba(239,68,68,0.2);
-    border-radius: var(--radius);
-    padding: var(--sp-2) var(--sp-3);
-  }
-
-  :global(.btn-lg) { width: 100%; justify-content: center; }
+  .passkey { margin-bottom: var(--sp-3); }
 </style>

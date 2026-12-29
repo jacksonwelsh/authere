@@ -115,7 +115,7 @@ function isAuthPath(path: string): boolean {
   );
 }
 
-async function request<T>(path: string, init?: RequestInit, retry = true): Promise<T> {
+async function requestResponse(path: string, init?: RequestInit, retry = true): Promise<Response> {
   const res = await fetch(path, {
     credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
@@ -123,14 +123,19 @@ async function request<T>(path: string, init?: RequestInit, retry = true): Promi
   });
   if (res.status === 401 && retry && !isAuthPath(path)) {
     const refreshed = await tryRefresh();
-    if (refreshed) return request<T>(path, init, false);
-    window.location.href = `/login?redirect_uri=${encodeURIComponent(window.location.pathname)}`;
+    if (refreshed) return requestResponse(path, init, false);
+    window.location.href = `/login?redirect_uri=${encodeURIComponent(window.location.pathname + window.location.search)}`;
     return new Promise(() => {});
   }
   if (!res.ok) {
     const body = await res.text().catch(() => '');
     throw new ApiError(res.status, body || res.statusText);
   }
+  return res;
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await requestResponse(path, init);
   const text = await res.text();
   return text ? JSON.parse(text) : undefined as T;
 }
@@ -366,8 +371,16 @@ export interface CreateAppPasswordResponse {
   password: string;
 }
 
-export const listMyAppPasswords = () =>
-  request<AppPassword[]>('/api/me/app-passwords');
+export async function listMyAppPasswords(): Promise<{ items: AppPassword[]; mode: LdapPasswordMode | null }> {
+  const response = await requestResponse('/api/me/app-passwords');
+  // The endpoint preserves its array body for older clients, even when the list is empty.
+  const mode = response.headers.get('x-authere-ldap-password-mode');
+  return {
+    items: await response.json(),
+    mode: mode === 'primary_and_app' || mode === 'app_only' || mode === 'primary_only' ? mode : null,
+  };
+}
+
 export const createMyAppPassword = (name: string) =>
   request<CreateAppPasswordResponse>('/api/me/app-passwords', {
     method: 'POST',
@@ -427,7 +440,9 @@ export interface Invitation {
 
 export const getInvitations = () => request<Invitation[]>('/api/invitations');
 export const createInvitation = (data: { label?: string; max_uses?: number; expires_at?: number }) =>
-  request<Invitation>('/api/invitations', { method: 'POST', body: JSON.stringify(data) });
+  request<Omit<Invitation, 'created_by_username' | 'status'>>('/api/invitations', {
+    method: 'POST', body: JSON.stringify(data),
+  });
 export const deleteInvitation = (id: string) =>
   request<void>(`/api/invitations/${id}`, { method: 'DELETE' });
 

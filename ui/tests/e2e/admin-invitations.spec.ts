@@ -13,6 +13,7 @@ test.describe('admin invitations', () => {
     // Find the row by its text (label is unique) and pull the id from data-testid.
     const row = adminPage.locator('tr', { hasText: 'e2e-created' });
     await expect(row).toBeVisible();
+    await expect(row.getByText('active', { exact: true })).toBeVisible();
 
     // Delete it.
     await row.getByRole('button', { name: /delete/i }).click();

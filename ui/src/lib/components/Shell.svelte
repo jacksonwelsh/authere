@@ -1,9 +1,11 @@
 <script lang="ts">
+  import Icon from './Icon.svelte';
   import { logout } from '../api';
+  import { adminNav, userNav, type ConsolePage } from '../navigation';
   import { toasts } from '../toast.svelte';
 
   interface Props {
-    activePage: string;
+    activePage: ConsolePage;
     username?: string;
     roles?: string[];
     children: import('svelte').Snippet;
@@ -12,23 +14,11 @@
 
   const isAdmin = $derived(roles.includes('admin'));
 
-  const adminNav = [
-    { id: 'users',        label: 'Users',        icon: 'ph-users',                 href: '/admin' },
-    { id: 'roles',        label: 'Roles',        icon: 'ph-shield-check',          href: '/admin/roles' },
-    { id: 'applications', label: 'Applications', icon: 'ph-app-window',            href: '/admin/applications' },
-    { id: 'invitations',  label: 'Invitations',  icon: 'ph-envelope-simple',       href: '/admin/invitations' },
-    { id: 'audit',        label: 'Audit log',    icon: 'ph-list-magnifying-glass', href: '/admin/audit' },
-    { id: 'settings',     label: 'Settings',     icon: 'ph-gear',                  href: '/admin/settings' },
-  ];
-
-  const userNav = [
-    { id: 'account',     label: 'Account',     icon: 'ph-user',     href: '/account' },
-    { id: 'credentials', label: 'Credentials', icon: 'ph-lock-key', href: '/credentials' },
-  ];
-
-  const nav = $derived(isAdmin ? adminNav : userNav);
+  const nav = $derived(isAdmin ? [...adminNav, ...userNav] : userNav);
 
   let drawerOpen = $state(false);
+  let menuButton: HTMLButtonElement;
+  let closeButton = $state<HTMLButtonElement>();
 
   async function handleLogout() {
     try {
@@ -58,7 +48,14 @@
     if (drawerOpen) {
       const prev = document.body.style.overflow;
       document.body.style.overflow = 'hidden';
-      return () => { document.body.style.overflow = prev; };
+      closeButton?.focus();
+      const desktop = window.matchMedia('(min-width: 1024px)');
+      desktop.addEventListener('change', closeDrawer);
+      return () => {
+        desktop.removeEventListener('change', closeDrawer);
+        document.body.style.overflow = prev;
+        menuButton?.focus();
+      };
     }
   });
 </script>
@@ -67,8 +64,9 @@
 
 <div class="shell">
   <!-- Mobile top bar (hidden on desktop) -->
-  <header class="topbar">
+  <header class="topbar" inert={drawerOpen}>
     <button
+      bind:this={menuButton}
       type="button"
       class="topbar-menu"
       aria-label="Open menu"
@@ -77,7 +75,7 @@
       onclick={openDrawer}
       data-testid="mobile-menu-button"
     >
-      <i class="ph ph-list"></i>
+      <Icon name="list" />
     </button>
     <a href={isAdmin ? '/admin' : '/account'} class="topbar-logo" aria-label="Authere home">
       <svg width="22" height="22" viewBox="0 0 22 22" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -105,14 +103,14 @@
 
     <ul class="rail-nav">
       {#each nav as item}
-        <li>
+        <li class:personal={isAdmin && item.id === 'account'}>
           <a
             href={item.href}
             class="nav-item"
             class:active={activePage === item.id}
             aria-current={activePage === item.id ? 'page' : undefined}
           >
-            <i class="ph {item.icon}"></i>
+            <Icon name={item.icon} />
             <span>{item.label}</span>
           </a>
         </li>
@@ -124,7 +122,7 @@
         <a href="/account" class="rail-user au-micro au-mono">{username}</a>
       {/if}
       <button class="nav-item logout-btn" onclick={handleLogout}>
-        <i class="ph ph-sign-out"></i>
+        <Icon name="sign-out" />
         <span>Sign out</span>
       </button>
     </div>
@@ -136,6 +134,7 @@
     <button
       type="button"
       class="drawer-backdrop"
+      tabindex="-1"
       aria-label="Close menu"
       onclick={closeDrawer}
       data-testid="drawer-backdrop"
@@ -150,7 +149,7 @@
       data-testid="mobile-nav-drawer"
     >
       <div class="drawer-header">
-        <a href={isAdmin ? '/admin' : '/account'} class="rail-logo" aria-label="Authere home">
+        <a href={isAdmin ? '/admin' : '/account'} class="rail-logo" aria-label="Authere home" onclick={closeDrawer}>
           <svg width="22" height="22" viewBox="0 0 22 22" fill="none" xmlns="http://www.w3.org/2000/svg">
             <rect width="22" height="22" rx="4" fill="#3B82F6" fill-opacity="0.15"/>
             <path d="M11 4L17 8v6l-6 4-6-4V8l6-4z" stroke="#3B82F6" stroke-width="1.5" stroke-linejoin="round" fill="none"/>
@@ -159,18 +158,19 @@
           <span class="rail-wordmark au-h4">authere</span>
         </a>
         <button
+          bind:this={closeButton}
           type="button"
           class="drawer-close"
           aria-label="Close menu"
           onclick={closeDrawer}
           data-testid="drawer-close"
         >
-          <i class="ph ph-x"></i>
+          <Icon name="x" />
         </button>
       </div>
       <ul class="rail-nav drawer-nav">
         {#each nav as item}
-          <li>
+          <li class:personal={isAdmin && item.id === 'account'}>
             <a
               href={item.href}
               class="nav-item"
@@ -178,7 +178,7 @@
               aria-current={activePage === item.id ? 'page' : undefined}
               onclick={closeDrawer}
             >
-              <i class="ph {item.icon}"></i>
+              <Icon name={item.icon} />
               <span>{item.label}</span>
             </a>
           </li>
@@ -189,7 +189,7 @@
           <a href="/account" class="rail-user au-micro au-mono" onclick={closeDrawer}>{username}</a>
         {/if}
         <button class="nav-item logout-btn" onclick={handleLogout}>
-          <i class="ph ph-sign-out"></i>
+          <Icon name="sign-out" />
           <span>Sign out</span>
         </button>
       </div>
@@ -197,7 +197,7 @@
   {/if}
 
   <!-- Main content -->
-  <main class="content">
+  <main class="content" tabindex="-1" inert={drawerOpen}>
     {@render children()}
   </main>
 </div>
@@ -220,6 +220,7 @@
     display: flex;
     flex-direction: column;
     padding: var(--sp-3) 0;
+    overflow-y: auto;
   }
 
   .rail-logo {
@@ -257,10 +258,20 @@
                 color var(--duration-micro) var(--ease-out);
   }
 
-  .nav-item i { font-size: 15px; }
+  .nav-item :global(.au-icon) { font-size: 15px; }
 
   .nav-item:hover { background: var(--bg-3); color: var(--fg-2); }
-  .nav-item.active { background: var(--bg-3); color: var(--fg-1); }
+  .nav-item.active {
+    background: var(--accent-subtle);
+    box-shadow: inset 2px 0 var(--accent);
+    color: var(--fg-1);
+  }
+  .nav-item.active :global(.au-icon) { color: var(--focus-ring); }
+  .personal {
+    border-top: 1px solid var(--border-1);
+    margin-top: var(--sp-2);
+    padding-top: var(--sp-3);
+  }
 
   .rail-footer {
     padding: var(--sp-3) var(--sp-2) 0;
@@ -277,10 +288,8 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    text-decoration: none;
-    border-radius: var(--radius);
     line-height: 28px;
-    transition: color var(--duration-micro) var(--ease-out);
+    text-decoration: none;
   }
   .rail-user:hover { color: var(--fg-2); }
 
@@ -294,6 +303,7 @@
 
   .content {
     flex: 1;
+    min-width: 0;
     overflow-y: auto;
     background: var(--bg-0);
   }
@@ -373,6 +383,7 @@
       background: var(--bg-1);
       border-right: 1px solid var(--border-1);
       z-index: 91;
+      overflow-y: auto;
       display: flex;
       flex-direction: column;
       padding: var(--sp-3) 0;
@@ -408,7 +419,7 @@
       font-size: 15px;
       padding: 0 var(--sp-3);
     }
-    .drawer .nav-item i { font-size: 18px; }
+    .drawer .nav-item :global(.au-icon) { font-size: 18px; }
 
     .content {
       flex: 1;

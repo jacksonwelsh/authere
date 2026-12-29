@@ -31,11 +31,17 @@ describe('ActionMenu', () => {
     expect(screen.getByTestId('edit')).toBeInTheDocument();
   });
 
-  it('closes on Escape', async () => {
+  it('opens above a trigger at the bottom of the viewport and restores focus on Escape', async () => {
     render(ActionMenu, { props: { children: itemsSnippet() } });
-    await userEvent.click(screen.getByTestId('action-menu-trigger'));
+    const trigger = screen.getByTestId('action-menu-trigger');
+    trigger.getBoundingClientRect = () => new DOMRect(320, window.innerHeight - 36, 36, 36);
+    await userEvent.click(trigger);
+    expect(screen.getByTestId('action-menu').style.bottom).toBe('calc(100% + 4px)');
+    await userEvent.tab();
+    expect(screen.getByTestId('edit')).toHaveFocus();
     await userEvent.keyboard('{Escape}');
     expect(screen.queryByTestId('action-menu')).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
   });
 
   it('closes when an item inside the menu is clicked', async () => {

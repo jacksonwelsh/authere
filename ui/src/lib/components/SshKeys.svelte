@@ -73,7 +73,7 @@
   }
 </script>
 
-<section aria-labelledby="ssh-heading">
+<section class="au-panel" aria-labelledby="ssh-heading">
   <div>
     <h2 class="au-h4" id="ssh-heading">SSH public keys</h2>
     <p class="au-small au-fg-3">Manage keys for SSH servers that use Authere. These keys can’t sign you in to Authere.</p>
@@ -117,7 +117,7 @@
         <Input label="Key name" placeholder="Personal laptop" bind:value={name} disabled={busy} autofocus oninput={() => error = ''} />
         <div>
           <label for="ssh-key" class="au-nano au-fg-3">Public key</label>
-          <textarea id="ssh-key" bind:value={publicKey} disabled={busy} oninput={() => error = ''}
+          <textarea class="au-input" id="ssh-key" bind:value={publicKey} disabled={busy} oninput={() => error = ''}
             rows="5" placeholder="ssh-ed25519 AAAA…" spellcheck="false" autocomplete="off"
             aria-describedby="ssh-hint"></textarea>
           <p id="ssh-hint" class="au-small au-fg-3">Paste one line from your OpenSSH .pub file. Never share your private key. Comments are discarded.</p>
@@ -135,28 +135,13 @@
 {/if}
 
 <style>
-  section, ul, li, .fields { display: flex; flex-direction: column; gap: var(--sp-3); }
-  section, li { border: 1px solid var(--border-0); border-radius: var(--radius); }
-  section { background: var(--bg-1); padding: var(--sp-5); gap: var(--sp-4); }
+  ul, li, .fields { display: flex; flex-direction: column; gap: var(--sp-3); }
+  li { background: var(--bg-2); border: 1px solid var(--border-0); border-radius: var(--radius); }
   h2 { margin-bottom: var(--sp-1); }
   ul { padding: 0; margin: 0; list-style: none; }
   li { padding: var(--sp-3); gap: var(--sp-1); }
   li, .fields { overflow-wrap: anywhere; }
   .actions { display: flex; justify-content: flex-end; gap: var(--sp-2); }
-  textarea {
-    display: block;
-    width: 100%;
-    margin: var(--sp-1) 0 var(--sp-2);
-    padding: var(--sp-3);
-    resize: vertical;
-    color: var(--fg-1);
-    background: var(--bg-2);
-    border: 1px solid var(--border-1);
-    border-radius: var(--radius);
-    font: 13px 'IBM Plex Mono', monospace;
-    overflow-wrap: anywhere;
-  }
-  textarea:focus { outline: 1px solid var(--border-focus); }
+  textarea { display: block; margin: var(--sp-1) 0 var(--sp-2); }
   .error { color: var(--danger); }
-  @media (max-width: 639.98px) { textarea { font-size: 16px; } }
 </style>

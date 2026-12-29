@@ -77,6 +77,23 @@ describe('Settings — Session expiry', () => {
   });
 });
 
+it('replaces the rotation confirmation with just the one-time password dialog', async () => {
+  const settings = mkSettings();
+  settings.ldap.service_password_set = true;
+  mockSettingsEndpoints(settings);
+  server.use(http.post('/api/settings/ldap/regenerate-bind-password', () =>
+    HttpResponse.json({ password: 'sample-password' }),
+  ));
+  render(Settings);
+  await userEvent.click(await screen.findByRole('button', { name: /regenerate/i }));
+  const confirm = screen.getByRole('dialog');
+  await userEvent.click(within(confirm).getByRole('button', { name: /regenerate/i }));
+  await screen.findByText('sample-password');
+  const reveal = screen.getByRole('dialog');
+  expect(reveal).toHaveAccessibleName('New service bind password');
+  expect(within(reveal).getByRole('button', { name: 'Close' })).toHaveFocus();
+});
+
 describe('Settings — Restart', () => {
   it('shows the restart button', async () => {
     mockSettingsEndpoints();

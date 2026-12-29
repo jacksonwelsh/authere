@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
@@ -46,6 +46,32 @@ function tableBody(): HTMLElement {
 }
 
 describe('admin AuditLog', () => {
+  afterEach(() => history.replaceState(null, '', '/admin/audit'));
+
+  it('applies a linked user on the first request and removes it when cleared', async () => {
+    history.replaceState(null, '', '/admin/audit?user_id=alice-id');
+    const spy: { last?: Record<string, string> } = {};
+    server.use(eventTypesHandler(), paged([], spy));
+    render(AuditLog);
+    await waitFor(() => expect(spy.last?.user_id).toBe('alice-id'));
+    expect(screen.getByLabelText('User ID')).toHaveValue('alice-id');
+    await userEvent.click(screen.getByRole('button', { name: 'Clear' }));
+    await waitFor(() => expect(spy.last?.user_id).toBeUndefined());
+    expect(location.search).toBe('');
+  });
+
+  it('does not present old rows or exports as results of a failed filter', async () => {
+    server.use(eventTypesHandler(), paged([mkAuditEntry({ username: 'alex' })]));
+    render(AuditLog);
+    await screen.findByText('alex');
+    server.use(http.get('/api/audit', () => HttpResponse.error()));
+    await userEvent.type(screen.getByLabelText('User ID'), 'bad-id');
+    await userEvent.click(screen.getByRole('button', { name: /apply/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/could not load events/i);
+    expect(screen.queryByText('alex')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /CSV/ })).toBeDisabled();
+  });
+
   it('renders one row per entry with correct event badge variants', async () => {
     server.use(
       eventTypesHandler(),

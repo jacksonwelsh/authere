@@ -1,7 +1,9 @@
 <script lang="ts">
+  import Icon from '../../lib/components/Icon.svelte';
   import { onMount } from 'svelte';
   import { getInvitations, createInvitation, deleteInvitation, type Invitation } from '../../lib/api';
   import Badge from '../../lib/components/Badge.svelte';
+  import PageHeader from '../../lib/components/PageHeader.svelte';
   import Button from '../../lib/components/Button.svelte';
   import Input from '../../lib/components/Input.svelte';
   import Modal from '../../lib/components/Modal.svelte';
@@ -59,7 +61,9 @@
       if (newExpiresAt) data.expires_at = Math.floor(new Date(newExpiresAt).getTime() / 1000);
 
       const inv = await createInvitation(data);
-      invitations = [inv as unknown as Invitation, ...invitations];
+      // Creation accepts only future expiry dates and positive use limits.
+      // The list endpoint adds the status and the creator's username.
+      invitations = [{ ...inv, created_by_username: null, status: 'active' }, ...invitations];
       showCreate = false;
       resetCreateForm();
       toasts.success('Invitation created.');
@@ -99,20 +103,16 @@
   }
 </script>
 
-<div class="page">
-  <header class="page-header">
-    <div>
-      <h1 class="au-h3">Invitations</h1>
-      <p class="au-micro au-fg-3">{invitations.length} total</p>
-    </div>
+<div class="au-page">
+  <PageHeader title="Invitations" description="{invitations.length} total">
     <Button variant="primary" onclick={() => showCreate = true}>
-      <i class="ph ph-plus"></i> New invitation
+      <Icon name="plus" /> New invitation
     </Button>
-  </header>
+  </PageHeader>
 
   {#if loading}
-    <div class="page-loading au-fg-4 au-small">
-      <i class="ph ph-circle-notch spin"></i> Loading…
+    <div class="au-loading au-fg-4 au-small">
+      <Icon name="circle-notch" /> Loading…
     </div>
   {:else}
     <ResponsiveTable
@@ -138,10 +138,10 @@
               title="Copy invite link"
               aria-label={`Copy invite link for ${item.label ?? item.id}`}
             >
-              <i class="ph ph-link"></i>
+              <Icon name="link" />
             </button>
           </span>
-        {:else if column.key === 'label'}{item.label ?? '—'}
+        {:else if column.key === 'label'}{item.label || '—'}
         {:else if column.key === 'uses'}{item.uses}{item.max_uses != null ? ` / ${item.max_uses}` : ''}
         {:else if column.key === 'expires'}{formatDate(item.expires_at)}
         {:else if column.key === 'created'}{formatDate(item.created_at)}
@@ -158,7 +158,7 @@
 
 {#if showCreate}
   <Modal title="New invitation" onclose={() => { showCreate = false; resetCreateForm(); }}>
-    <div class="modal-form">
+    <div class="au-form">
       <Input label="Label" bind:value={newLabel} placeholder="Optional description" />
       <Input
         label="Max uses"
@@ -166,15 +166,7 @@
         bind:value={newMaxUses}
         placeholder="Unlimited"
       />
-      <div class="field">
-        <label class="au-small au-fg-2" for="expires-at">Expires at</label>
-        <input
-          id="expires-at"
-          type="datetime-local"
-          class="datetime-input au-small"
-          bind:value={newExpiresAt}
-        />
-      </div>
+      <Input label="Expires at" type="datetime-local" bind:value={newExpiresAt} />
     </div>
     {#snippet actions()}
       <Button variant="secondary" onclick={() => { showCreate = false; resetCreateForm(); }}>Cancel</Button>
@@ -198,19 +190,6 @@
 {/if}
 
 <style>
-  .page { padding: var(--sp-6); max-width: 960px; margin: 0 auto; }
-  .page-header { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: var(--sp-6); gap: var(--sp-3); }
-  .page-loading { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-8); }
-
-  @media (max-width: 639.98px) {
-    .page { padding: var(--sp-4); }
-    .page-header {
-      flex-direction: column;
-      align-items: stretch;
-      margin-bottom: var(--sp-4);
-    }
-  }
-
   .code-cell {
     display: inline-flex;
     align-items: center;
@@ -232,34 +211,4 @@
                 background var(--duration-micro) var(--ease-out);
   }
   .icon-btn:hover { background: var(--bg-3); color: var(--fg-2); }
-
-  .modal-form { display: flex; flex-direction: column; gap: var(--sp-3); }
-
-  .field { display: flex; flex-direction: column; gap: var(--sp-1); }
-  .field label { font-size: 13px; }
-
-  .datetime-input {
-    background: var(--bg-1);
-    border: 1px solid var(--border-1);
-    border-radius: var(--radius);
-    color: var(--fg-1);
-    padding: var(--sp-2) var(--sp-3);
-    font-family: inherit;
-    font-size: 16px;
-    width: 100%;
-    box-sizing: border-box;
-    color-scheme: dark;
-  }
-
-  @media (min-width: 640px) {
-    .datetime-input { font-size: 13px; }
-  }
-  .datetime-input:focus {
-    outline: none;
-    border-color: var(--accent);
-    box-shadow: 0 0 0 2px var(--accent-subtle);
-  }
-
-  .spin { animation: spin 0.7s linear infinite; }
-  @keyframes spin { to { transform: rotate(360deg); } }
 </style>

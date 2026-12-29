@@ -1,31 +1,89 @@
 <script lang="ts">
+  import Icon from './Icon.svelte';
+  import { onMount, untrack } from 'svelte';
+
   interface Props {
     title: string;
     onclose: () => void;
     children: import('svelte').Snippet;
     actions?: import('svelte').Snippet;
     width?: number;
+    drawer?: boolean;
+    onback?: () => void;
   }
-  let { title, onclose, children, actions, width }: Props = $props();
+  let { title, onclose, children, actions, width, drawer = false, onback }: Props = $props();
+  let dialog: HTMLDivElement;
+  let body: HTMLDivElement;
+  const titleId = $props.id();
+
+  function tabStops() {
+    const controls = dialog.querySelectorAll<HTMLElement>(
+      'button, input, select, textarea, a[href], summary, [tabindex]'
+    );
+    return Array.from(controls).filter(el =>
+      el.tabIndex >= 0 && !el.matches(':disabled') && !el.closest('[hidden], [inert]') &&
+      el.checkVisibility?.({ visibilityProperty: true }) !== false
+    );
+  }
+
+  onMount(() => {
+    const opener = document.activeElement;
+    return () => {
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
+    };
+  });
+
+  // A drawer can swap between a summary and a form without mounting another dialog.
+  $effect(() => {
+    title;
+    untrack(() => {
+      body.scrollTop = 0;
+      const stops = tabStops();
+      const control = stops.find(el => body.contains(el));
+      (control?.matches('input:not([readonly]), textarea, select') ? control : stops[0])?.focus({ preventScroll: true });
+    });
+  });
 
   function onkeydown(e: KeyboardEvent) {
-    if (e.key === 'Escape') onclose();
+    if (e.defaultPrevented || (e.key !== 'Escape' && e.key !== 'Tab')) return;
+    const dialogs = document.querySelectorAll('[role="dialog"][aria-modal="true"]');
+    if (dialogs[dialogs.length - 1] !== dialog) return;
+    if (e.key === 'Escape') return (onback ?? onclose)();
+
+    // Controls can be replaced or disabled while a request is in flight.
+    const stops = tabStops();
+    const first = stops[0];
+    const last = stops[stops.length - 1];
+    if (!dialog.contains(document.activeElement) || document.activeElement === (e.shiftKey ? first : last)) {
+      e.preventDefault();
+      (e.shiftKey ? last : first)?.focus();
+    }
   }
 </script>
 
 <svelte:window onkeydown={onkeydown} />
 
-<!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
-<div class="overlay" onclick={onclose}>
-  <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
-  <div class="modal" style={width ? `width: ${width}px;` : ''} onclick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-labelledby="modal-title">
+<div class="overlay" class:drawer role="presentation" onclick={(e) => { if (e.target === e.currentTarget) onclose(); }}>
+  <div
+    bind:this={dialog}
+    class="modal"
+    style:--dialog-width={width ? `${width}px` : undefined}
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby={titleId}
+  >
     <div class="modal-header">
-      <h2 id="modal-title" class="au-h4">{title}</h2>
+      {#if onback}
+        <button class="close-btn" onclick={onback} aria-label="Back">
+          <Icon name="caret-left" />
+        </button>
+      {/if}
+      <h2 id={titleId} class="au-h4">{title}</h2>
       <button class="close-btn" onclick={onclose} aria-label="Close">
-        <i class="ph ph-x"></i>
+        <Icon name="x" />
       </button>
     </div>
-    <div class="modal-body">
+    <div class="modal-body" bind:this={body}>
       {@render children()}
     </div>
     {#if actions}
@@ -53,7 +111,8 @@
     border: 1px solid var(--border-1);
     border-radius: var(--radius);
     box-shadow: var(--shadow-raised);
-    width: 480px;
+    width: var(--dialog-width, 480px);
+    overflow-wrap: anywhere;
     max-width: calc(100vw - 32px);
     display: flex;
     flex-direction: column;
@@ -66,12 +125,35 @@
     align-items: center;
     justify-content: space-between;
     padding: var(--sp-4) var(--sp-4) 0;
-    margin-bottom: var(--sp-4);
     flex-shrink: 0;
+  }
+  .drawer { justify-content: flex-end; background: rgba(0,0,0,0.36); }
+  .drawer .modal {
+    height: 100dvh;
+    max-height: 100dvh;
+    border-radius: 0;
+    background: var(--bg-1);
+    animation: none;
+  }
+  .drawer .modal-header {
+    gap: var(--sp-2);
+    padding: var(--sp-3) var(--sp-4);
+    border-bottom: 1px solid var(--border-1);
+  }
+  .drawer h2 { flex: 1; }
+  .drawer .close-btn { min-height: 32px; min-width: 32px; justify-content: center; }
+  .drawer .modal-body { overscroll-behavior: contain; }
+  .modal-actions:empty { display: none; }
+  @media (prefers-reduced-motion: no-preference) {
+    .drawer .modal { animation: slideFromRight var(--duration-default) var(--ease-out); }
+  }
+  @keyframes slideFromRight { from { transform: translateX(24px); } }
+  @media (pointer: coarse) {
+    .drawer .close-btn { min-height: 44px; min-width: 44px; }
   }
 
   .modal-body {
-    padding: 0 var(--sp-4) var(--sp-4);
+    padding: var(--sp-4);
     overflow-y: auto;
     flex: 1;
     min-height: 0;
@@ -88,6 +170,7 @@
   }
 
   .close-btn {
+    flex-shrink: 0;
     background: none;
     border: none;
     color: var(--fg-4);
@@ -127,7 +210,6 @@
 
     .modal-header {
       padding: var(--sp-3);
-      margin-bottom: 0;
       border-bottom: 1px solid var(--border-0);
     }
 
@@ -144,6 +226,11 @@
     .modal-actions :global(> *) {
       flex: 1;
       min-width: 0;
+      white-space: normal;
+      height: auto;
+      min-height: 44px;
+      padding: var(--sp-2);
+      line-height: 1.3;
     }
   }
 

@@ -14,11 +14,10 @@ test.describe('mobile navigation', () => {
     await expect(drawer).toBeVisible();
     await expect(menuBtn).toHaveAttribute('aria-expanded', 'true');
 
-    // Tapping a nav link inside the drawer navigates and, on route load,
-    // dismounts the drawer as part of the full-page navigation.
     await drawer.getByRole('link', { name: /invitations/i }).click();
     await expect(adminPage).toHaveURL(/\/admin\/invitations/);
     await expect(adminPage.getByTestId('mobile-nav-drawer')).toHaveCount(0);
+    await expect(adminPage.getByRole('main')).toBeFocused();
   });
 
   test('drawer closes on backdrop click', async ({ adminPage, appURL }) => {

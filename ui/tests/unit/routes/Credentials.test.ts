@@ -5,23 +5,19 @@ import { http, HttpResponse } from 'msw';
 import { server } from '../msw/server';
 import { waitForToast } from '../helpers/toasts';
 import Credentials from '../../../src/routes/Credentials.svelte';
-import { mkSettings, mkAppPassword } from '../msw/factories';
+import { mkAppPassword } from '../msw/factories';
+import type { LdapPasswordMode } from '../../../src/lib/api';
 
-function mockSettings(partial: Partial<ReturnType<typeof mkSettings>> = {}) {
+function mockAppPasswords(pws: ReturnType<typeof mkAppPassword>[] = [], mode: LdapPasswordMode = 'primary_and_app') {
   server.use(
-    http.get('/api/settings', () => HttpResponse.json(mkSettings(partial))),
-  );
-}
-
-function mockAppPasswords(pws: ReturnType<typeof mkAppPassword>[] = []) {
-  server.use(
-    http.get('/api/me/app-passwords', () => HttpResponse.json(pws)),
+    http.get('/api/me/app-passwords', () =>
+      HttpResponse.json(pws, { headers: { 'x-authere-ldap-password-mode': mode } }),
+    ),
   );
 }
 
 describe('Credentials — password change', () => {
   it('shows a length error when new password is under 12 chars', async () => {
-    mockSettings();
     mockAppPasswords();
     render(Credentials);
     await userEvent.type(screen.getByLabelText('New password'), 'short');
@@ -29,7 +25,6 @@ describe('Credentials — password change', () => {
   });
 
   it('shows a mismatch error when confirmation differs', async () => {
-    mockSettings();
     mockAppPasswords();
     render(Credentials);
     await userEvent.type(screen.getByLabelText('New password'), 'Passw0rd-abc!');
@@ -38,7 +33,6 @@ describe('Credentials — password change', () => {
   });
 
   it('disables the change-password button until all three fields are valid', async () => {
-    mockSettings();
     mockAppPasswords();
     render(Credentials);
     const btn = screen.getByRole('button', { name: /change password/i });
@@ -50,7 +44,6 @@ describe('Credentials — password change', () => {
   });
 
   it('shows a toast when current password is wrong (401)', async () => {
-    mockSettings();
     mockAppPasswords();
     server.use(
       http.patch('/api/me/password', () => HttpResponse.text('', { status: 401 })),
@@ -69,8 +62,18 @@ function mockTotpStatus(status: { enabled: boolean; pending: boolean } = { enabl
 }
 
 describe('Credentials — TOTP', () => {
+  it('distinguishes an unavailable authenticator status from a disabled authenticator', async () => {
+    mockAppPasswords();
+    server.use(http.get('/api/me/totp', () => HttpResponse.error()));
+    render(Credentials);
+    expect(await screen.findByRole('alert')).toHaveTextContent(/could not load authenticator status/i);
+    expect(screen.queryByRole('button', { name: /add authenticator app/i })).not.toBeInTheDocument();
+    mockTotpStatus({ enabled: true, pending: false });
+    await userEvent.click(screen.getByRole('button', { name: /try again/i }));
+    expect(await screen.findByRole('button', { name: /disable/i })).toBeVisible();
+  });
+
   it('offers an Add button when TOTP is not enrolled', async () => {
-    mockSettings();
     mockAppPasswords();
     mockTotpStatus();
     render(Credentials);
@@ -80,7 +83,6 @@ describe('Credentials — TOTP', () => {
   });
 
   it('walks through enrollment: shows QR, activates, reveals recovery codes', async () => {
-    mockSettings();
     mockAppPasswords();
     mockTotpStatus();
     server.use(
@@ -121,7 +123,6 @@ describe('Credentials — TOTP', () => {
   });
 
   it('blocks the activate button while the code is not six digits', async () => {
-    mockSettings();
     mockAppPasswords();
     mockTotpStatus();
     server.use(
@@ -145,7 +146,6 @@ describe('Credentials — TOTP', () => {
   });
 
   it('renders an Active state and a Disable button when TOTP is enabled', async () => {
-    mockSettings();
     mockAppPasswords();
     mockTotpStatus({ enabled: true, pending: false });
     render(Credentials);
@@ -156,25 +156,50 @@ describe('Credentials — TOTP', () => {
 });
 
 describe('Credentials — app passwords', () => {
-  it('hides the app-passwords section when ldap password_mode is primary_only', async () => {
-    mockSettings({
-      ldap: {
-        enabled: false,
-        base_dn: 'dc=example,dc=com',
-        bind_address: '0.0.0.0:389',
-        service_account_dn: 'cn=authere,dc=example,dc=com',
-        service_password_set: false,
-        password_mode: 'primary_only',
-      },
-    });
+  it('shows a retry action instead of an empty list on a failed request', async () => {
+    server.use(http.get('/api/me/app-passwords', () => HttpResponse.error()));
     render(Credentials);
-    await waitFor(() => {
-      expect(screen.queryByRole('heading', { name: /app passwords/i })).not.toBeInTheDocument();
-    });
+    expect(await screen.findByRole('alert')).toHaveTextContent(/could not load app passwords/i);
+    expect(screen.queryByText(/haven't created any app passwords/i)).not.toBeInTheDocument();
+    mockAppPasswords([mkAppPassword({ name: 'Living room' })]);
+    await userEvent.click(screen.getByRole('button', { name: /try again/i }));
+    expect(await screen.findByText('Living room')).toBeVisible();
+  });
+
+  it('explains disabled creation while allowing existing passwords to be revoked', async () => {
+    mockAppPasswords([mkAppPassword({ name: 'Living room' })], 'primary_only');
+    render(Credentials);
+    expect(await screen.findByText(/administrator has disabled app passwords/i)).toBeVisible();
+    expect(screen.queryByRole('button', { name: /new app password/i })).not.toBeInTheDocument();
+    expect(screen.getByText('Living room')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Revoke' })).toBeVisible();
+  });
+
+  it('rechecks the policy if creation was disabled while the dialog was open', async () => {
+    mockAppPasswords([], 'app_only');
+    render(Credentials);
+    expect(await screen.findByText(/LDAP apps require an app password/i)).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: /new app password/i }));
+    await userEvent.type(screen.getByLabelText('Name'), 'Jellyfin');
+    mockAppPasswords([], 'primary_only');
+    server.use(http.post('/api/me/app-passwords', () => HttpResponse.text('Disabled', { status: 409 })));
+    await userEvent.click(screen.getByRole('button', { name: 'Create' }));
+    expect(await screen.findByText(/administrator has disabled app passwords/i)).toBeVisible();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /new app password/i })).not.toBeInTheDocument();
+  });
+
+  it('does not assume creation is enabled when the policy is unavailable', async () => {
+    server.use(http.get('/api/me/app-passwords', () => HttpResponse.json([])));
+    render(Credentials);
+    expect(await screen.findByRole('alert')).toHaveTextContent(/could not determine/i);
+    expect(screen.queryByRole('button', { name: /new app password/i })).not.toBeInTheDocument();
+    mockAppPasswords();
+    await userEvent.click(screen.getByRole('button', { name: /try again/i }));
+    expect(await screen.findByRole('button', { name: /new app password/i })).toBeVisible();
   });
 
   it('shows the app-passwords section and lists existing ones', async () => {
-    mockSettings();
     mockAppPasswords([
       mkAppPassword({ name: 'Jellyfin' }),
       mkAppPassword({ name: 'Photo app' }),
@@ -186,7 +211,6 @@ describe('Credentials — app passwords', () => {
   });
 
   it('reveals the freshly-minted password in a one-time modal', async () => {
-    mockSettings();
     mockAppPasswords();
     server.use(
       http.post('/api/me/app-passwords', async ({ request }) => {

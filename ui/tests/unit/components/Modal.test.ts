@@ -45,4 +45,36 @@ describe('Modal', () => {
     await userEvent.keyboard('{Escape}');
     expect(onclose).toHaveBeenCalledOnce();
   });
+
+  it('focuses the first field and wraps Tab in both directions as controls change', async () => {
+    const form = createRawSnippet(() => ({
+      render: () => '<div><input aria-label="Name" /><button disabled>Save</button></div>',
+    }));
+    render(Modal, { props: { title: 'Edit', onclose: () => {}, children: form } });
+    const name = screen.getByLabelText('Name');
+    const close = screen.getByRole('button', { name: 'Close' });
+    const save = screen.getByRole('button', { name: 'Save' });
+    expect(name).toHaveFocus();
+    await userEvent.tab();
+    expect(close).toHaveFocus();
+    save.removeAttribute('disabled');
+    await userEvent.tab({ shift: true });
+    expect(save).toHaveFocus();
+  });
+
+  it('focuses Close for a confirmation and restores focus when dismissed', () => {
+    const opener = document.createElement('button');
+    document.body.append(opener);
+    opener.focus();
+    try {
+      const { unmount } = render(Modal, {
+        props: { title: 'Confirm', onclose: () => {}, children: body },
+      });
+      expect(screen.getByRole('button', { name: 'Close' })).toHaveFocus();
+      unmount();
+      expect(opener).toHaveFocus();
+    } finally {
+      opener.remove();
+    }
+  });
 });

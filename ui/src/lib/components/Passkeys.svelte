@@ -58,7 +58,7 @@
   }
 </script>
 
-<section class="passkey-card" aria-labelledby="passkeys-heading">
+<section class="au-panel" aria-labelledby="passkeys-heading">
   <div>
     <h2 id="passkeys-heading" class="au-h4">Passkeys <span class="au-micro au-fg-3">Recommended</span></h2>
     <p class="au-small au-fg-3">Your most secure sign-in method. Use your fingerprint, face, or device PIN. Passkeys satisfy two-factor authentication without an authenticator code.</p>
@@ -128,10 +128,9 @@
 {/if}
 
 <style>
-  .passkey-card { border: 1px solid var(--border-0); border-radius: var(--radius); padding: var(--sp-5); background: var(--bg-1); display: flex; flex-direction: column; gap: var(--sp-4); }
   h2 { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--sp-2); margin-bottom: var(--sp-1); }
   ul { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: var(--sp-2); }
-  li { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); border: 1px solid var(--border-0); border-radius: var(--radius); padding: var(--sp-3); }
+  li { background: var(--bg-2); display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); border: 1px solid var(--border-0); border-radius: var(--radius); padding: var(--sp-3); }
   .key-info { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; overflow-wrap: anywhere; }
   .actions { display: flex; justify-content: flex-end; }
   .error { color: var(--danger); }

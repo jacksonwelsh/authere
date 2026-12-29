@@ -1,4 +1,5 @@
 <script lang="ts" generics="T">
+  import { innerWidth } from 'svelte/reactivity/window';
   import ActionMenu from './ActionMenu.svelte';
 
   interface Column {
@@ -15,16 +16,32 @@
     getKey: (item: T) => string | number;
     /** Accessible label for the table (used by the card list's aria-label too). */
     label?: string;
+    /** Give the whole row the same click target as its primary, keyboard-accessible button. */
+    rowButton?: string;
     /** Renders a single cell's value for a given column. */
     cell: import('svelte').Snippet<[{ item: T; column: Column }]>;
-    /** Optional inline actions. On desktop: rendered inline in the last column. On mobile: collapsed into an overflow menu. */
+    /** Inline when space permits, otherwise behind a per-row action menu. */
     actions?: import('svelte').Snippet<[{ item: T }]>;
     /** Per-row override — return false to suppress the action slot for specific rows. */
     hasActions?: (item: T) => boolean;
     /** Rendered when items is empty. */
     empty?: import('svelte').Snippet;
   }
-  let { columns, items, getKey, label = 'Data', cell, actions, hasActions, empty }: Props = $props();
+  let { columns, items, getKey, label = 'Data', rowButton, cell, actions, hasActions, empty }: Props = $props();
+
+  // Only mount one set of cells and controls, even in long directories.
+  const cards = $derived((innerWidth.current ?? 640) < 640);
+  // The navigation rail changes the usable width independently of the viewport.
+  let tableWidth = $state(0);
+  const compact = $derived(tableWidth > 0 && tableWidth < 880);
+
+  function activateRow(event: MouseEvent) {
+    if (!rowButton || !(event.target instanceof Element) ||
+        event.target.closest('button, a, input, select, textarea') || window.getSelection()?.toString()) return;
+    const button = event.target.closest('tr, li')?.querySelector<HTMLButtonElement>(rowButton);
+    button?.focus({ preventScroll: true });
+    button?.click();
+  }
 
   function shouldShowActions(item: T): boolean {
     if (!actions) return false;
@@ -33,9 +50,25 @@
   }
 </script>
 
-<div class="responsive-table" role="region" aria-label={label}>
-  <!-- Desktop / tablet: real table -->
-  <div class="table-wrap" data-variant="table">
+{#snippet rowMenu(item: T)}
+  <ActionMenu label="Actions for {getKey(item)}">
+    {#snippet children()}
+      {@render actions?.({ item })}
+    {/snippet}
+  </ActionMenu>
+{/snippet}
+
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions (delegates to a native button) -->
+<div class="responsive-table" class:interactive={!!rowButton} role="region" aria-label={label} onclick={rowButton ? activateRow : undefined}>
+  {#if cards}
+    {@render cardList()}
+  {:else}
+    {@render dataTable()}
+  {/if}
+</div>
+
+{#snippet dataTable()}
+  <div class="table-wrap" data-variant="table" bind:clientWidth={tableWidth}>
     <table>
       <thead>
         <tr>
@@ -55,7 +88,13 @@
             {/each}
             {#if actions}
               <td class="actions-cell">
-                {#if shouldShowActions(item)}{@render actions({ item })}{/if}
+                {#if shouldShowActions(item)}
+                  {#if compact}
+                    {@render rowMenu(item)}
+                  {:else}
+                    {@render actions({ item })}
+                  {/if}
+                {/if}
               </td>
             {/if}
           </tr>
@@ -70,28 +109,23 @@
       </tbody>
     </table>
   </div>
+{/snippet}
 
-  <!-- Mobile: card list -->
+{#snippet cardList()}
   <ul class="card-list" data-variant="cards" aria-label={label}>
     {#each items as item (getKey(item))}
       <li class="card" data-testid={`card-${getKey(item)}`}>
-        <div class="card-body">
-          <dl>
-            {#each columns as col (col.key)}
-              <div class="card-row">
-                <dt class="au-nano au-fg-4">{col.label}</dt>
-                <dd>{@render cell({ item, column: col })}</dd>
-              </div>
-            {/each}
-          </dl>
-        </div>
+        <dl>
+          {#each columns as col (col.key)}
+            <div class="card-row">
+              <dt class="au-nano au-fg-4">{col.label}</dt>
+              <dd>{@render cell({ item, column: col })}</dd>
+            </div>
+          {/each}
+        </dl>
         {#if actions && shouldShowActions(item)}
           <div class="card-actions">
-            <ActionMenu label="Actions for {getKey(item)}">
-              {#snippet children()}
-                {@render actions({ item })}
-              {/snippet}
-            </ActionMenu>
+            {@render rowMenu(item)}
           </div>
         {/if}
       </li>
@@ -102,16 +136,17 @@
       </li>
     {/if}
   </ul>
-</div>
+{/snippet}
 
 <style>
   .responsive-table { width: 100%; }
+  .interactive tbody tr:has(:global(button)), .interactive .card:has(:global(button)) { cursor: pointer; }
+  .interactive .card:hover { border-color: var(--border-2); }
 
   .table-wrap {
-    display: block;
+    container-type: inline-size;
     border: 1px solid var(--border-0);
     border-radius: var(--radius);
-    overflow: hidden;
   }
 
   table {
@@ -134,8 +169,6 @@
     white-space: nowrap;
   }
 
-  thead th:last-child { text-align: right; }
-
   tbody tr {
     height: 32px;
     border-bottom: 1px solid var(--border-0);
@@ -145,31 +178,43 @@
   tbody tr:hover { background: var(--bg-1); }
 
   td {
-    padding: 0 var(--sp-3);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    padding: var(--sp-1) var(--sp-3);
+    overflow-wrap: anywhere;
   }
 
-  .col-actions { width: 280px; }
-  .actions-cell { text-align: right; white-space: nowrap; }
+  /* Size the last column to its controls. Allow names, hosts and role badges
+     to wrap instead of pushing those controls off the edge of the table. */
+  .col-actions { width: 1%; }
+  .actions-cell {
+    padding-block: 0;
+    white-space: nowrap;
+    text-align: right;
+  }
+  .responsive-table :global(.copy-id) { white-space: nowrap; }
+  .responsive-table :global(.badge) {
+    max-width: 100%;
+    height: auto;
+    min-height: 18px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  @container (width < 880px) {
+    thead th, td { padding-inline: var(--sp-2); }
+  }
+
   .empty-row {
     padding: var(--sp-8) !important;
     text-align: center;
     white-space: normal;
   }
 
-  .card-list { display: none; }
-
-  @media (max-width: 639.98px) {
-    .table-wrap { display: none; }
-    .card-list {
-      display: flex;
-      flex-direction: column;
-      gap: var(--sp-2);
-      list-style: none;
-      padding: 0;
-    }
+  .card-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-2);
+    list-style: none;
+    padding: 0;
   }
 
   .card {
@@ -177,15 +222,20 @@
     background: var(--bg-1);
     border: 1px solid var(--border-0);
     border-radius: var(--radius);
-    padding: var(--sp-3) var(--sp-3);
+    padding: var(--sp-3);
   }
 
-  .card-body { padding-right: 40px; }
-
-  .card dl { display: flex; flex-direction: column; gap: var(--sp-2); margin: 0; }
-  .card-row { display: flex; flex-direction: column; gap: 2px; }
-  .card-row dt { margin: 0; }
-  .card-row dd { margin: 0; font-size: 14px; color: var(--fg-1); word-break: break-word; }
+  .card dl {
+    display: grid;
+    grid-template-columns: fit-content(34%) minmax(0, 1fr);
+    align-items: baseline;
+    gap: var(--sp-1) var(--sp-3);
+    overflow-wrap: anywhere;
+  }
+  .card-row { display: contents; }
+  .card-row dd { font-size: 13px; color: var(--fg-2); }
+  .card-row:first-child dd { font-size: 14px; font-weight: 500; color: var(--fg-1); }
+  .card:has(.card-actions) .card-row:nth-child(-n + 2) dd { padding-right: var(--sp-10); }
 
   .card-actions {
     position: absolute;

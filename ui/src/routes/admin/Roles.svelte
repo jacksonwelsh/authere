@@ -1,6 +1,8 @@
 <script lang="ts">
+  import Icon from '../../lib/components/Icon.svelte';
   import { onMount } from 'svelte';
   import { getRoles, createRole, deleteRole, type Role } from '../../lib/api';
+  import PageHeader from '../../lib/components/PageHeader.svelte';
   import Button from '../../lib/components/Button.svelte';
   import CopyId from '../../lib/components/CopyId.svelte';
   import Input from '../../lib/components/Input.svelte';
@@ -62,20 +64,16 @@
   }
 </script>
 
-<div class="page">
-  <header class="page-header">
-    <div>
-      <h1 class="au-h3">Roles</h1>
-      <p class="au-micro au-fg-3">{roles.length} total</p>
-    </div>
+<div class="au-page">
+  <PageHeader title="Roles" description="{roles.length} total">
     <Button variant="primary" onclick={() => showCreate = true}>
-      <i class="ph ph-plus"></i> Add role
+      <Icon name="plus" /> Add role
     </Button>
-  </header>
+  </PageHeader>
 
   {#if loading}
-    <div class="page-loading au-fg-4 au-small">
-      <i class="ph ph-circle-notch spin"></i> Loading…
+    <div class="au-loading au-fg-4 au-small">
+      <Icon name="circle-notch" /> Loading…
     </div>
   {:else}
     <ResponsiveTable
@@ -105,7 +103,7 @@
 
 {#if showCreate}
   <Modal title="Add role" onclose={() => showCreate = false}>
-    <div class="modal-form">
+    <div class="au-form">
       <Input label="Name" bind:value={newName} placeholder="viewer" />
       <Input label="Description" bind:value={newDescription} placeholder="Optional description" />
     </div>
@@ -132,22 +130,3 @@
     {/snippet}
   </Modal>
 {/if}
-
-<style>
-  .page { padding: var(--sp-6); max-width: 960px; margin: 0 auto; }
-  .page-header { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: var(--sp-6); gap: var(--sp-3); }
-  .page-loading { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-8); }
-
-  @media (max-width: 639.98px) {
-    .page { padding: var(--sp-4); }
-    .page-header {
-      flex-direction: column;
-      align-items: stretch;
-      margin-bottom: var(--sp-4);
-    }
-  }
-
-  .modal-form { display: flex; flex-direction: column; gap: var(--sp-3); }
-  .spin { animation: spin 0.7s linear infinite; }
-  @keyframes spin { to { transform: rotate(360deg); } }
-</style>

@@ -1,39 +1,49 @@
 <script lang="ts">
+  import Icon from './Icon.svelte';
   interface Props {
     variant?: 'primary' | 'secondary' | 'ghost' | 'danger';
     size?: 'sm' | 'md' | 'lg';
     disabled?: boolean;
     loading?: boolean;
     type?: 'button' | 'submit' | 'reset';
+    form?: string;
+    href?: string;
     onclick?: (e: MouseEvent) => void;
     children: import('svelte').Snippet;
   }
-  let { variant = 'secondary', size = 'md', disabled = false, loading = false, type = 'button', onclick, children }: Props = $props();
+  let { variant = 'secondary', size = 'md', disabled = false, loading = false, type = 'button', form, href, onclick, children }: Props = $props();
 </script>
 
-<button
-  {type}
-  {disabled}
-  class="btn btn-{variant} btn-{size}"
-  class:loading
-  onclick={onclick}
-  aria-busy={loading}
->
-  {#if loading}
-    <i class="ph ph-circle-notch spin" aria-hidden="true"></i>
-  {/if}
-  {@render children()}
-</button>
+{#if href && !disabled && !loading}
+  <a {href} class="btn btn-{variant} btn-{size}" {onclick}>{@render children()}</a>
+{:else}
+  <button
+    {type}
+    {form}
+    disabled={disabled || loading}
+    class="btn btn-{variant} btn-{size}"
+    class:loading
+    {onclick}
+    aria-busy={loading}
+  >
+    {#if loading}
+      <Icon name="circle-notch" />
+    {/if}
+    {@render children()}
+  </button>
+{/if}
 
 <style>
   .btn {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: var(--sp-1);
     border-radius: var(--radius);
     font-family: inherit;
     font-size: 13px;
     font-weight: 500;
+    text-decoration: none;
     cursor: pointer;
     border: 1px solid transparent;
     white-space: nowrap;
@@ -55,12 +65,11 @@
   }
 
   .btn-primary {
-    background: var(--accent);
-    color: #fff;
-    border-color: var(--accent);
+    background: var(--accent-fill);
+    color: var(--fg-0);
   }
-  .btn-primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
-  .btn-primary:active:not(:disabled) { background: var(--accent-pressed); border-color: var(--accent-pressed); }
+  .btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
+  .btn-primary:active:not(:disabled) { background: var(--accent-pressed); }
 
   .btn-secondary {
     background: var(--bg-3);
@@ -78,22 +87,14 @@
   .btn-ghost:hover:not(:disabled) { background: var(--bg-3); color: var(--fg-2); }
 
   .btn-danger {
-    background: var(--danger);
-    color: #fff;
-    border-color: var(--danger);
+    background: var(--danger-fill);
+    color: var(--fg-0);
   }
   .btn-danger:hover:not(:disabled) { background: var(--danger-hover); }
+  .btn-danger:active:not(:disabled) { background: var(--danger-pressed); }
 
   .btn:disabled, .btn.loading {
     opacity: 0.45;
     cursor: not-allowed;
   }
-
-  .btn:focus-visible {
-    outline: none;
-    box-shadow: 0 0 0 2px var(--border-focus) inset;
-  }
-
-  .spin { animation: spin 0.7s linear infinite; }
-  @keyframes spin { to { transform: rotate(360deg); } }
 </style>

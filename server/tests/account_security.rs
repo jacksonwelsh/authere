@@ -62,6 +62,36 @@ async fn invalid_settings_cannot_partially_enable_registration() {
 }
 
 #[tokio::test]
+async fn personal_app_passwords_report_current_policy_and_allow_revocation_when_disabled() {
+    use authere_server::app_passwords::CreateAppPasswordInput;
+    use authere_server::handlers::app_passwords::*;
+    use authere_server::settings::KEY_LDAP_PASSWORD_MODE;
+
+    let state = state().await;
+    let user = seed_user(&state).await;
+    let auth = AuthUser { user_id: user.id, roles: vec![] };
+    let list = || list_my_app_passwords(State(state.clone()), auth.clone());
+    let create = || create_my_app_password(
+        State(state.clone()), audit_context(), auth.clone(),
+        Json(CreateAppPasswordInput { name: "TV".into() }),
+    );
+    let (headers, Json(items)) = list().await.unwrap();
+    assert_eq!(headers["x-authere-ldap-password-mode"], "primary_and_app");
+    assert!(items.is_empty());
+    let (_, Json(created)) = create().await.unwrap();
+    let id = created.app_password.id;
+
+    set_setting(KEY_LDAP_PASSWORD_MODE, "primary_only", &mut state.db_pool.acquire().await.unwrap())
+        .await.unwrap();
+    let (headers, Json(items)) = list().await.unwrap();
+    assert_eq!(headers["x-authere-ldap-password-mode"], "primary_only");
+    assert_eq!(items[0].id, id);
+    assert_eq!(create().await.into_response().status(), StatusCode::CONFLICT);
+    let removed = delete_my_app_password(State(state), audit_context(), auth, Path(id)).await.unwrap();
+    assert_eq!(removed, StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
 async fn password_change_rolls_back_if_session_revocation_fails() {
     let state = state().await;
     let user = seed_user(&state).await;

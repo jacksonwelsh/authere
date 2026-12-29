@@ -15,8 +15,9 @@ test('an admin can share a single-use password reset link', async ({
 
   await adminPage.goto(`${appURL}/admin`);
   const row = adminPage.getByTestId(`row-${user.id}`);
-  await row.getByRole('button', { name: 'Password', exact: true }).click();
+  await row.getByRole('button', { name: user.name }).click();
   const dialog = adminPage.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Password', exact: true }).click();
   await dialog.getByRole('button', { name: 'Generate reset link' }).click();
   const url = await dialog.getByLabel('Password reset link').inputValue();
   expect(url.startsWith(`${appURL}/reset-password#`)).toBe(true);

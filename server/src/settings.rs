@@ -153,6 +153,13 @@ pub async fn open_registration_enabled(conn: &mut SqliteConnection) -> Result<bo
     Ok(value.as_deref() == Some("true"))
 }
 
+pub async fn ldap_password_mode(conn: &mut SqliteConnection) -> Result<LdapPasswordMode, AppError> {
+    Ok(get_setting(KEY_LDAP_PASSWORD_MODE, conn)
+        .await?
+        .and_then(|s| LdapPasswordMode::from_str(&s).ok())
+        .unwrap_or_default())
+}
+
 /// Load the configured session (refresh-token) lifetime in seconds. Falls back to
 /// [`DEFAULT_SESSION_EXPIRY_SECONDS`] if unset or garbled, clamped to the valid range so
 /// a past-bad-write can't wedge login forever.
@@ -199,10 +206,7 @@ pub async fn load_ldap_config(conn: &mut SqliteConnection) -> Result<LdapConfig,
         .await?
         .filter(|s| !s.is_empty());
 
-    let password_mode = get_setting(KEY_LDAP_PASSWORD_MODE, conn)
-        .await?
-        .and_then(|s| LdapPasswordMode::from_str(&s).ok())
-        .unwrap_or_default();
+    let password_mode = ldap_password_mode(conn).await?;
 
     Ok(LdapConfig {
         enabled,

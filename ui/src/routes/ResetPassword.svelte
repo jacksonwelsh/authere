@@ -50,26 +50,21 @@
     : token
       ? 'Choose a new password with at least 12 characters.'
       : 'Open the full reset link from your administrator or ask for a new one.'}
+  onsubmit={token && !complete ? handleSubmit : undefined}
+  {error}
 >
-  {#if token && !complete}
-    <form onsubmit={handleSubmit}>
-      <Input label="New password" type="password" autocomplete="new-password"
-        bind:value={password} autofocus />
-      <Input label="Confirm new password" type="password" autocomplete="new-password"
-        bind:value={confirmation} error={mismatch ? 'Passwords do not match' : ''} />
-      {#if error}
-        <p class="au-small au-danger" role="alert">{error}</p>
-      {/if}
-      <Button variant="primary" size="lg" type="submit" {loading} disabled={!canSubmit}>
-        Reset password
-      </Button>
-    </form>
-  {/if}
-  <a class="au-small au-accent" href="/login">Sign in</a>
-</AuthCard>
+  <Input label="New password" type="password" autocomplete="new-password"
+    bind:value={password} autofocus />
+  <Input label="Confirm new password" type="password" autocomplete="new-password"
+    bind:value={confirmation} error={mismatch ? 'Passwords do not match' : ''} />
 
-<style>
-  form { display: flex; flex-direction: column; gap: var(--sp-4); }
-  form :global(.btn) { justify-content: center; }
-  a { text-align: center; }
-</style>
+  {#snippet actions()}
+    <Button variant="primary" size="lg" type="submit" {loading} disabled={!canSubmit}>
+      Reset password
+    </Button>
+  {/snippet}
+
+  {#snippet footer()}
+    <a href="/login">Sign in</a>
+  {/snippet}
+</AuthCard>

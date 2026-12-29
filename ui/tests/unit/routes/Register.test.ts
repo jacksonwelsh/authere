@@ -35,6 +35,8 @@ describe('Register', () => {
     await userEvent.type(invite, 'good-code');
     invite.blur();
     expect(await screen.findByText(/valid invitation/i)).toBeInTheDocument();
+    await userEvent.type(invite, 'x');
+    expect(screen.queryByText(/valid invitation/i)).not.toBeInTheDocument();
   });
 
   it('marks the invite code invalid on blur when the API returns valid=false', async () => {
