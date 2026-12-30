@@ -13,9 +13,8 @@ import { ADMIN_USERNAME, ADMIN_PASSWORD } from './helpers/server';
 // flow, while keeping every connection inside the test machine.
 test.use({ ignoreHTTPSErrors: true });
 
-test('forward login isolates upstream credentials and preserves the requested query', async ({ page, appURL, adminRequest }) => {
+test('forward login and SSO skip the start redirect and isolate upstream credentials', async ({ page, appURL, adminRequest }) => {
   const certificateDir = mkdtempSync(join(tmpdir(), 'authere-forward-e2e-'));
-  let upstreamCookie = '';
   let authority = '';
   execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
     '-subj', '/CN=localhost', '-keyout', join(certificateDir, 'key.pem'),
@@ -24,20 +23,24 @@ test('forward login isolates upstream credentials and preserves the requested qu
     cert: readFileSync(join(certificateDir, 'cert.pem')) }, (incoming, outgoing) => {
     const handoffEndpoint = incoming.url?.startsWith('/.authere/');
     const headers: Record<string, string> = {};
-    if (incoming.headers.cookie) headers.cookie = incoming.headers.cookie;
+    for (const key of ['cookie', 'sec-fetch-mode', 'sec-fetch-dest']) {
+      const value = incoming.headers[key];
+      if (typeof value === 'string') headers[key] = value;
+    }
     if (handoffEndpoint) {
       // Preserve the protected host without changing the upstream routing Host.
       headers['x-authere-target-host'] = authority;
     } else {
       headers['x-forwarded-host'] = authority;
       headers['x-forwarded-proto'] = 'https';
+      headers['x-forwarded-method'] = incoming.method ?? 'GET';
       headers['x-forwarded-uri'] = incoming.url ?? '/';
     }
     const check = httpRequest(`${appURL}${handoffEndpoint ? incoming.url : '/api/auth/verify'}`,
       { headers, method: 'GET' }, response => {
         if (!handoffEndpoint && response.statusCode === 200) {
           response.resume();
-          upstreamCookie = incoming.headers.cookie ?? '';
+          const upstreamCookie = incoming.headers.cookie ?? '';
           outgoing.writeHead(200, { 'Content-Type': 'application/json' });
           outgoing.end(JSON.stringify({ path: incoming.url, username: response.headers['x-auth-username'],
             cookieNames: upstreamCookie.split(';').map(value => value.trim().split('=')[0]) }));
@@ -55,6 +58,26 @@ test('forward login isolates upstream credentials and preserves the requested qu
   authority = `localhost:${address.port}`;
   const protectedOrigin = `https://${authority}`;
   const appSlug = `browser-forward-${address.port}`;
+
+  // Capture the redirect chain without including handoff tokens in failures.
+  const paths: string[] = [];
+  page.on('request', request => {
+    if (request.isNavigationRequest() || request.method() === 'POST') {
+      paths.push(new URL(request.url()).pathname);
+    }
+  });
+
+  async function expectUpstream(path: string) {
+    await page.waitForURL(`${protectedOrigin}${path}`);
+    const body = JSON.parse(await page.locator('body').innerText());
+    expect(body.path).toBe(path);
+    expect(body.username).toBe(ADMIN_USERNAME);
+    expect(body.cookieNames).toContain('__Host-authere_forward');
+    expect(body.cookieNames).not.toContain('__Host-authere_token');
+    expect(body.cookieNames).not.toContain('__Host-authere_refresh');
+    expect(body.cookieNames).not.toContain('__Host-authere_forward_state');
+  }
+
   let applicationId: string | undefined;
   try {
     const created = await adminRequest.post(`${appURL}/api/applications`, { data: {
@@ -67,14 +90,11 @@ test('forward login isolates upstream credentials and preserves the requested qu
     await page.getByLabel('Username').fill(ADMIN_USERNAME);
     await page.getByLabel('Password').fill(ADMIN_PASSWORD);
     await page.getByRole('button', { name: /^sign in$/i }).click();
-    await expect(page).toHaveURL(`${protectedOrigin}/dashboard?view=recent`);
-    const body = JSON.parse(await page.locator('body').innerText());
-    expect(body.path).toBe('/dashboard?view=recent');
-    expect(body.username).toBe(ADMIN_USERNAME);
-    expect(body.cookieNames).toContain('__Host-authere_forward');
-    expect(body.cookieNames).not.toContain('__Host-authere_token');
-    expect(body.cookieNames).not.toContain('__Host-authere_refresh');
-    expect(body.cookieNames).not.toContain('__Host-authere_forward_state');
+    await expectUpstream('/dashboard?view=recent');
+    expect(paths).toEqual([
+      '/dashboard', '/api/auth/forward-redirect', '/login', '/api/auth/login',
+      '/api/auth/forward-redirect', '/.authere/callback', '/dashboard',
+    ]);
     const cookies = await page.context().cookies(protectedOrigin);
     const scoped = cookies.find(cookie => cookie.name === '__Host-authere_forward');
     expect(scoped?.secure).toBe(true);
@@ -98,9 +118,16 @@ test('forward login isolates upstream credentials and preserves the requested qu
         'X-Forwarded-Proto': 'https', 'X-Forwarded-Uri': '/dashboard',
       } });
       expect(verify.status()).toBe(303);
-      const retainedCentralSession = await page.goto(`${appURL}/api/me`);
-      expect(retainedCentralSession?.status()).toBe(200);
     } finally { await attacker.dispose(); }
+
+    // Keep the Authere session and repeat with a fresh app session and target.
+    await page.context().clearCookies({ name: '__Host-authere_forward' });
+    paths.length = 0;
+    await page.goto(`${protectedOrigin}/dashboard?view=saved`);
+    await expectUpstream('/dashboard?view=saved');
+    expect(paths).toEqual(['/dashboard', '/api/auth/forward-redirect', '/.authere/callback', '/dashboard']);
+    const retainedCentralSession = await page.goto(`${appURL}/api/me`);
+    expect(retainedCentralSession?.status()).toBe(200);
   } finally {
     if (applicationId) await adminRequest.delete(`${appURL}/api/applications/${applicationId}`);
     await new Promise<void>(resolve => proxy.close(() => resolve()));

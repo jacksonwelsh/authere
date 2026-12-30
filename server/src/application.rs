@@ -1,6 +1,9 @@
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, RwLock};
+
 use rand::RngCore;
 use rand::rngs::OsRng;
-use regex::RegexBuilder;
+use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::SqliteConnection;
@@ -9,6 +12,7 @@ use uuid::Uuid;
 
 use crate::db::DbEntity;
 use crate::errors::AppError;
+use crate::role::UserRole;
 
 /// The kind of application. `forward_auth` apps are reverse-proxy targets gated by Caddy's
 /// `forward_auth` directive, `oidc` apps are OpenID Connect relying parties,
@@ -93,6 +97,28 @@ pub struct UpdateApplicationInput {
     pub enabled: Option<bool>,
     pub oidc_redirect_uris: Option<Vec<String>>,
     pub oidc_post_logout_redirect_uris: Option<Vec<String>>,
+}
+
+/// Only the selected forward policy needs its role list decoded.
+#[derive(Debug)]
+pub struct ForwardPolicy {
+    pub id: Uuid,
+    pub name: String,
+    pub required_roles: Vec<String>,
+}
+
+impl ForwardPolicy {
+    /// UUID entries refer only to role IDs, even if a role has a UUID-like name.
+    pub fn allows(&self, roles: &[UserRole]) -> bool {
+        self.required_roles.is_empty()
+            || self
+                .required_roles
+                .iter()
+                .any(|entry| match Uuid::parse_str(entry) {
+                    Ok(id) => roles.iter().any(|role| role.role_id == id),
+                    Err(_) => roles.iter().any(|role| role.role_name == *entry),
+                })
+    }
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -298,19 +324,28 @@ impl Application {
         host: &str,
         path: &str,
         conn: &mut SqliteConnection,
-    ) -> Result<Option<Application>, AppError> {
-        let apps = Application::list(conn).await?;
-        let mut selected: Option<Application> = None;
+    ) -> Result<Option<ForwardPolicy>, AppError> {
+        // Rank disabled and unrecognized policies too, so a broader match
+        // cannot grant access if a more specific policy is unavailable.
+        let apps = sqlx::query!(
+            r#"SELECT id as "id: Uuid", name, host_pattern, path_prefix,
+                      required_roles, (enabled = 1 AND app_type = 'forward_auth') as "enabled!: bool"
+               FROM applications WHERE app_type NOT IN ('oidc', 'ssh')"#
+        )
+        .fetch_all(conn)
+        .await?;
+        let mut selected = None;
         let mut selected_rank = None;
         let mut ambiguous = false;
         for app in apps {
-            if app.app_type != AppType::ForwardAuth || !app.matches(host, path) {
+            let Some(rank) = match_rank(
+                app.host_pattern.as_deref(),
+                app.path_prefix.as_deref(),
+                host,
+                path,
+            ) else {
                 continue;
-            }
-            let rank = (
-                app.path_prefix.as_ref().map_or(0, |p| p.len()),
-                app.host_pattern.as_ref().is_some_and(|p| literal_host_pattern(p)),
-            );
+            };
             match selected_rank {
                 Some(previous) if rank < previous => continue,
                 Some(previous) if rank == previous => ambiguous = true,
@@ -324,38 +359,30 @@ impl Application {
         if ambiguous {
             return Err(AppError::Forbidden);
         }
-        Ok(selected.filter(|app| app.enabled))
+        let Some(app) = selected.filter(|app| app.enabled) else {
+            return Ok(None);
+        };
+        // A corrupt role list must never turn a restricted policy into an open one.
+        let required_roles = match app.required_roles {
+            Some(json) => serde_json::from_str(&json).map_err(|_| AppError::Forbidden)?,
+            None => Vec::new(),
+        };
+        Ok(Some(ForwardPolicy {
+            id: app.id,
+            name: app.name,
+            required_roles,
+        }))
     }
 
     /// Check if this application matches the given host and normalized path.
     pub fn matches(&self, host: &str, path: &str) -> bool {
-        if let Some(pattern) = &self.host_pattern {
-            // A plain hostname is literal. Treating its periods as regex wildcards
-            // silently authorizes different domains with lookalike names.
-            if literal_host_pattern(pattern) {
-                if !pattern.eq_ignore_ascii_case(host) {
-                    return false;
-                }
-            } else if let Ok(re) = RegexBuilder::new(&format!("^(?:{pattern})$"))
-                .case_insensitive(true)
-                .size_limit(10_000)
-                .build()
-            {
-                if !re.is_match(host) {
-                    return false;
-                }
-            } else {
-                return false;
-            }
-        }
-
-        if let Some(prefix) = &self.path_prefix {
-            if !path.starts_with(prefix) {
-                return false;
-            }
-        }
-
-        true
+        match_rank(
+            self.host_pattern.as_deref(),
+            self.path_prefix.as_deref(),
+            host,
+            path,
+        )
+        .is_some()
     }
 
     /// Check if the given roles satisfy this application's requirements.
@@ -602,6 +629,62 @@ fn validate_oidc_redirect_uri(uri: &str) -> Result<(), String> {
     }
 }
 
+fn match_rank(
+    host_pattern: Option<&str>,
+    path_prefix: Option<&str>,
+    host: &str,
+    path: &str,
+) -> Option<(usize, bool)> {
+    let prefix = path_prefix.unwrap_or_default();
+    if !path.starts_with(prefix) {
+        return None;
+    }
+    let Some(pattern) = host_pattern else {
+        return Some((prefix.len(), false));
+    };
+    // Periods in plain hostnames are literal, never regex wildcards.
+    let literal = literal_host_pattern(pattern);
+    let matched = if literal {
+        pattern.eq_ignore_ascii_case(host)
+    } else {
+        compiled_host_regex(pattern)?.is_match(host)
+    };
+    matched.then_some((prefix.len(), literal))
+}
+
+/// Reuse only compiled expressions, keyed by their exact configured pattern.
+/// Policy edits and revocations remain visible on the next database read.
+fn compiled_host_regex(pattern: &str) -> Option<Arc<Regex>> {
+    const CAPACITY: usize = 128;
+    static CACHE: LazyLock<RwLock<HashMap<String, Arc<Regex>>>> = LazyLock::new(Default::default);
+
+    if let Some(regex) = CACHE
+        .read()
+        .ok()
+        .and_then(|cache| cache.get(pattern).cloned())
+    {
+        return Some(regex);
+    }
+    // Compile and match outside the lock so unrelated hosts can proceed.
+    let regex = Arc::new(
+        RegexBuilder::new(&format!("^(?:{pattern})$"))
+            .case_insensitive(true)
+            .size_limit(10_000)
+            .build()
+            .ok()?,
+    );
+    if let Ok(mut cache) = CACHE.write() {
+        if cache.len() >= CAPACITY {
+            // Evict a single arbitrary entry to avoid flushing every hot pattern.
+            if let Some(key) = cache.keys().next().cloned() {
+                cache.remove(&key);
+            }
+        }
+        cache.insert(pattern.to_owned(), regex.clone());
+    }
+    Some(regex)
+}
+
 /// Patterns without regex operators describe literal hostnames (with optional ports).
 fn literal_host_pattern(pattern: &str) -> bool {
     !pattern.is_empty()
@@ -698,7 +781,95 @@ mod tests {
         app.host_pattern = Some(r".*\.example\.com".to_string());
         assert!(app.matches("app.example.com", "/"));
         assert!(app.matches("other.example.com", "/"));
+        assert!(app.matches("OTHER.EXAMPLE.COM", "/"));
+        assert!(!app.matches("app.example.com.other", "/"));
         assert!(!app.matches("example.org", "/"));
+    }
+
+    #[test]
+    fn forward_policy_checks_role_ids_and_legacy_names() {
+        let mut policy = ForwardPolicy {
+            id: Uuid::now_v7(),
+            name: "Test".into(),
+            required_roles: vec![],
+        };
+        assert!(policy.allows(&[]));
+
+        let mut roles = [UserRole {
+            user_id: Uuid::now_v7(),
+            role_id: Uuid::now_v7(),
+            role_name: "staff".into(),
+        }];
+        policy.required_roles = vec!["admin".into(), "staff".into()];
+        assert!(!policy.allows(&[]));
+        assert!(policy.allows(&roles));
+
+        policy.required_roles = vec!["admin".into(), roles[0].role_id.to_string()];
+        assert!(policy.allows(&roles));
+        roles[0].role_name = roles[0].role_id.to_string();
+        roles[0].role_id = Uuid::now_v7();
+        assert!(!policy.allows(&roles));
+    }
+
+    #[tokio::test]
+    async fn forward_lookup_rechecks_policy_and_denies_malformed_roles() {
+        use sqlx::Connection;
+
+        let mut conn = SqliteConnection::connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("../migrations").run(&mut conn).await.unwrap();
+        let mut wildcard = fa_app();
+        wildcard.host_pattern = Some(r".*\.example\.com".into());
+        wildcard.save(&mut conn).await.unwrap();
+
+        let mut exact = fa_app();
+        exact.slug = "exact".into();
+        exact.required_roles = vec!["admin".into()];
+        exact.save(&mut conn).await.unwrap();
+        let selected = Application::find_matching("app.example.com", "/", &mut conn)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(selected.id, exact.id);
+        assert_eq!(selected.required_roles, exact.required_roles);
+
+        sqlx::query("UPDATE applications SET required_roles = 'invalid' WHERE id = ?")
+            .bind(exact.id)
+            .execute(&mut conn)
+            .await
+            .unwrap();
+        assert!(matches!(
+            Application::find_matching("app.example.com", "/", &mut conn).await,
+            Err(AppError::Forbidden)
+        ));
+        sqlx::query("UPDATE applications SET app_type = 'unknown', required_roles = NULL WHERE id = ?")
+            .bind(exact.id)
+            .execute(&mut conn)
+            .await
+            .unwrap();
+        assert!(
+            Application::find_matching("app.example.com", "/", &mut conn)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let selected = Application::find_matching("other.example.com", "/", &mut conn)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(selected.id, wildcard.id);
+
+        sqlx::query("UPDATE applications SET host_pattern = ? WHERE id = ?")
+            .bind(r".*\.example\.org")
+            .bind(wildcard.id)
+            .execute(&mut conn)
+            .await
+            .unwrap();
+        assert!(
+            Application::find_matching("other.example.com", "/", &mut conn)
+                .await
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]

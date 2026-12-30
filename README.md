@@ -283,6 +283,12 @@ redeemed once, and require the browser state set on the protected origin.
 Use separate HTTPS origins for applications with different trust levels: browser
 same-origin rules do not isolate applications hosted under different paths.
 
+For top-level HTTPS GET navigations, Authere can set the browser state on the
+initial redirect. Proxies must pass through the full 303 response, including
+`Set-Cookie` and `Location`, to use this shortcut. Keep `/.authere/start` available
+for switching accounts and clients without navigation metadata. Authere rechecks
+the current policy, account and roles on every authenticated request.
+
 When upgrading from the older global-cookie flow, sign in again and regenerate the
 Caddy configuration from the Applications UI. Proxy all `/.authere/*` routes to
 Authere, including `/.authere/start`, and set this header on that proxy:

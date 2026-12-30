@@ -211,6 +211,113 @@ async fn verify(f: &Fixture, host: &str, uri: &str, session: &str) -> axum::resp
     f.router.clone().oneshot(request).await.unwrap()
 }
 
+fn navigation(host: &str) -> Request<Body> {
+    Request::get("/api/auth/verify")
+        .header("x-forwarded-host", host)
+        .header("x-forwarded-uri", "/search?q=a%26b")
+        .header("x-forwarded-proto", "https")
+        .header("x-forwarded-method", "GET")
+        .header("sec-fetch-mode", "navigate")
+        .header("sec-fetch-dest", "document")
+        .body(Body::empty())
+        .unwrap()
+}
+
+#[tokio::test]
+async fn navigation_starts_a_fresh_browser_bound_single_use_handoff() {
+    let f = fixture().await;
+    let start = f
+        .router
+        .clone()
+        .oneshot(navigation("app.example.com"))
+        .await
+        .unwrap();
+    assert_eq!(start.status(), StatusCode::SEE_OTHER);
+    assert_eq!(start.headers()["cache-control"], "no-store");
+    assert_eq!(start.headers()["referrer-policy"], "no-referrer");
+    let state = cookie(start.headers(), forward::STATE_COOKIE);
+    let raw = start.headers()["set-cookie"].to_str().unwrap();
+    assert!(raw.contains("HttpOnly; Secure; SameSite=Lax; Path=/"));
+    assert!(!raw.contains("Domain="));
+    let next = location(start.headers());
+    assert!(next.starts_with("https://auth.example.com/api/auth/forward-redirect?"));
+    let transfer = f
+        .router
+        .clone()
+        .oneshot(request(
+            &path(next),
+            "auth.example.com",
+            Some(&format!("__Host-authere_token={}", f.pair.access_token)),
+        ))
+        .await
+        .unwrap();
+    let callback = path(location(transfer.headers()));
+    let second = f
+        .router
+        .clone()
+        .oneshot(navigation("app.example.com"))
+        .await
+        .unwrap();
+    let other_state = cookie(second.headers(), forward::STATE_COOKIE);
+    assert_ne!(other_state, state);
+    for (nonce, status) in [
+        (None, StatusCode::UNAUTHORIZED),
+        (Some(other_state.as_str()), StatusCode::UNAUTHORIZED),
+        (Some(state.as_str()), StatusCode::SEE_OTHER),
+        (Some(state.as_str()), StatusCode::UNAUTHORIZED),
+    ] {
+        let response = f
+            .router
+            .clone()
+            .oneshot(request(&callback, "app.example.com", nonce))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), status);
+        if status == StatusCode::SEE_OTHER {
+            assert_eq!(location(response.headers()), "/search?q=a%26b");
+        } else {
+            assert!(!response.headers().contains_key("set-cookie"));
+        }
+    }
+}
+
+#[tokio::test]
+async fn navigation_hints_cannot_bypass_policy_or_set_state_on_asset_checks() {
+    let f = fixture().await;
+    for host in ["unknown.example.com", "auth.example.com"] {
+        let response = f.router.clone().oneshot(navigation(host)).await.unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        assert!(!response.headers().contains_key("set-cookie"));
+    }
+    for (header, value) in [
+        ("sec-fetch-dest", "image"),
+        ("sec-fetch-mode", "cors"),
+        ("x-forwarded-method", "POST"),
+    ] {
+        let mut req = navigation("app.example.com");
+        req.headers_mut().insert(header, value.parse().unwrap());
+        let response = f.router.clone().oneshot(req).await.unwrap();
+        assert_eq!(response.status(), StatusCode::SEE_OTHER);
+        assert!(
+            location(response.headers()).starts_with("https://app.example.com/.authere/start?")
+        );
+        assert!(!response.headers().contains_key("set-cookie"));
+    }
+    // Even following the redirect for a background request cannot replace
+    // the in-flight document's nonce.
+    let mut asset = request(
+        "/.authere/start?redirect_uri=%2Flogo.svg",
+        "app.example.com",
+        None,
+    );
+    asset
+        .headers_mut()
+        .insert("sec-fetch-dest", "image".parse().unwrap());
+    let response = f.router.clone().oneshot(asset).await.unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert!(!response.headers().contains_key("set-cookie"));
+}
+
 #[tokio::test]
 async fn successful_forward_login_preserves_query_and_returns_current_identity() {
     let f = fixture().await;
@@ -289,6 +396,140 @@ async fn revocation_and_role_removal_take_effect_for_existing_app_sessions() {
     );
 }
 
+#[tokio::test]
+async fn warm_sessions_recheck_current_identity_role_ids_and_activation() {
+    let f = fixture().await;
+    let id: uuid::Uuid = sqlx::query_scalar("SELECT id FROM roles WHERE name = 'user'")
+        .fetch_one(&f.pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE applications SET required_roles = ?")
+        .bind(serde_json::json!(["admin", id]).to_string())
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    let session = app_session(&f).await;
+    sqlx::query("UPDATE users SET username = 'alice2', email = NULL")
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE roles SET name = 'staff' WHERE id = ?")
+        .bind(id)
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    let response = verify(&f, "app.example.com", "/", &session).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["x-auth-username"], "alice2");
+    assert_eq!(response.headers()["x-auth-email"], "");
+    assert_eq!(response.headers()["x-auth-roles"], "staff");
+    sqlx::query("DELETE FROM user_roles")
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        verify(&f, "app.example.com", "/", &session).await.status(),
+        StatusCode::FORBIDDEN
+    );
+    sqlx::query("UPDATE applications SET required_roles = NULL")
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    let response = verify(&f, "app.example.com", "/", &session).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["x-auth-roles"], "");
+    sqlx::query("UPDATE users SET active = 0")
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    let response = verify(&f, "app.example.com", "/", &session).await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert!(!response.headers().contains_key("x-auth-user"));
+}
+
+#[tokio::test]
+async fn legacy_session_obeys_timestamp_and_generation_revocation() {
+    let f = fixture().await;
+    let session = app_session(&f).await;
+    let mut conn = f.pool.acquire().await.unwrap();
+    let mut claims = forward::verify_session(
+        session.split_once('=').unwrap().1,
+        "https://app.example.com",
+        &f.key,
+        &mut conn,
+    )
+    .await
+    .unwrap();
+    claims.session_version = None;
+    use ed25519_dalek::pkcs8::EncodePrivateKey;
+    let key = f.key.to_pkcs8_der().unwrap();
+    let legacy = jsonwebtoken::encode(
+        &jsonwebtoken::Header::new(jsonwebtoken::Algorithm::EdDSA),
+        &claims,
+        &jsonwebtoken::EncodingKey::from_ed_der(key.as_bytes()),
+    )
+    .unwrap();
+    let origin = "https://app.example.com";
+    forward::verify_session(&legacy, origin, &f.key, &mut conn)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO user_access_revocations (user_id, revoked_before) VALUES (?, ?)")
+        .bind(f.user.id)
+        .bind(claims.iat)
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    assert!(
+        forward::verify_session(&legacy, origin, &f.key, &mut conn)
+            .await
+            .is_err()
+    );
+    sqlx::query("DELETE FROM user_access_revocations")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE users SET token_version = 1")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    assert!(
+        forward::verify_session(&legacy, origin, &f.key, &mut conn)
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn callback_checks_expiry_before_sweep_and_role_changes_since_issue() {
+    let f = fixture().await;
+    let (callback, state) = handoff(&f, "/").await;
+    sqlx::query("UPDATE forward_handoffs SET expires_at = 0")
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    let expired = f
+        .router
+        .clone()
+        .oneshot(request(&callback, "app.example.com", Some(&state)))
+        .await
+        .unwrap();
+    assert_eq!(expired.status(), StatusCode::UNAUTHORIZED);
+    assert!(!expired.headers().contains_key("set-cookie"));
+
+    let (callback, state) = handoff(&f, "/").await;
+    sqlx::query("DELETE FROM user_roles")
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    let denied = f
+        .router
+        .clone()
+        .oneshot(request(&callback, "app.example.com", Some(&state)))
+        .await
+        .unwrap();
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    assert!(!denied.headers().contains_key("set-cookie"));
+}
 #[tokio::test]
 async fn callback_requires_browser_state_and_can_only_be_redeemed_once() {
     let f = fixture().await;

@@ -6,6 +6,24 @@ import { server } from './msw/server';
 import { mkMe } from './msw/factories';
 import App from '../../src/App.svelte';
 
+it('mounts the initial console page once and preserves its first request failure', async () => {
+  let requests = 0;
+  server.use(
+    http.get('/api/applications', () => HttpResponse.json([])),
+    http.get('/api/roles', () => {
+      requests++;
+      return requests === 1 ? new HttpResponse(null, { status: 503 }) : HttpResponse.json([]);
+    }),
+  );
+  history.replaceState(null, '', '/admin/applications');
+  render(App);
+  expect(await screen.findByRole('alert')).toHaveTextContent('Could not load applications and roles');
+  expect(requests).toBe(1);
+  await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  expect(await screen.findByRole('region', { name: 'Applications' })).toBeVisible();
+  expect(requests).toBe(2);
+});
+
 it('refreshes Account on entry and lets the user retry a failed profile request', async () => {
   const me = mkMe();
   let requests = 0;

@@ -473,6 +473,18 @@ pub async fn verify_user_session(
     conn: &mut SqliteConnection,
 ) -> Result<(), AppError> {
     let current_version = user_session_version(user_id, conn).await?;
+    verify_session_version(user_id, issued_at, session_version, current_version, conn).await
+}
+
+/// The caller must read the current version from an active user in this request.
+/// Forward auth can fetch it in the same statement as the user's current roles.
+pub(super) async fn verify_session_version(
+    user_id: Uuid,
+    issued_at: i64,
+    session_version: Option<i64>,
+    current_version: i64,
+    conn: &mut SqliteConnection,
+) -> Result<(), AppError> {
     if let Some(version) = session_version {
         return if version == current_version {
             Ok(())

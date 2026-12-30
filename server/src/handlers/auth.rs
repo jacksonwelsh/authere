@@ -10,10 +10,10 @@ use uuid::Uuid;
 use crate::AppState;
 use crate::application::Application;
 use crate::audit::{AuditContext, AuditEventType, audit, log_login_failed};
-use crate::db::DbEntity;
 use crate::errors::AppError;
 use crate::handlers::{LoginError, build_auth_cookie, build_refresh_cookie, clear_auth_cookies};
 use crate::rate_limit::RateLimitExceeded;
+use crate::role::UserRole;
 use crate::user::auth::token::{
     self, TokenPair, generate_token_pair, revoke_user_access_tokens,
     verify_and_revoke_refresh_token,
@@ -73,18 +73,23 @@ pub struct RefreshTokenInput {
 }
 
 /// Response headers for successful forward auth
-fn build_auth_headers(user: &User, roles: &[String], email: Option<&str>) -> HeaderMap {
+fn build_auth_headers(
+    user_id: Uuid,
+    username: &str,
+    roles: &[&str],
+    email: Option<&str>,
+) -> HeaderMap {
     let mut headers = HeaderMap::new();
 
     headers.insert(
         HeaderName::from_static("x-auth-user"),
-        HeaderValue::from_str(&user.id.to_string())
+        HeaderValue::from_str(&user_id.to_string())
             .unwrap_or_else(|_| HeaderValue::from_static("")),
     );
 
     headers.insert(
         HeaderName::from_static("x-auth-username"),
-        HeaderValue::from_str(&user.username).unwrap_or_else(|_| HeaderValue::from_static("")),
+        HeaderValue::from_str(username).unwrap_or_else(|_| HeaderValue::from_static("")),
     );
 
     headers.insert(
@@ -586,7 +591,12 @@ impl ForwardTarget {
     fn from_proxy(headers: &HeaderMap) -> Result<Self, AppError> {
         let host = single_header(headers, "x-forwarded-host")
             .ok_or_else(|| AppError::InputError(vec!["Missing forwarded host".into()]))?;
-        let proto = single_header(headers, "x-forwarded-proto").unwrap_or("https");
+        let proto = if headers.contains_key("x-forwarded-proto") {
+            single_header(headers, "x-forwarded-proto")
+                .ok_or_else(|| AppError::InputError(vec!["Invalid forwarded protocol".into()]))?
+        } else {
+            "https"
+        };
         let path = single_header(headers, "x-forwarded-uri")
             .ok_or_else(|| AppError::InputError(vec!["Missing forwarded URI".into()]))?;
         if !safe_local_path(path) || host.contains([',', '/', '?', '#', '@']) {
@@ -706,18 +716,29 @@ fn normalize_policy_path(path: &str) -> Result<String, AppError> {
     Ok(normalized)
 }
 
-fn build_forward_auth_redirect(_origin: &str, headers: &HeaderMap) -> Response {
-    match ForwardTarget::from_proxy(headers) {
-        Ok(target) => (
-            StatusCode::SEE_OTHER,
-            [
-                (header::LOCATION, target.start_url()),
-                (header::CACHE_CONTROL, "no-store".into()),
-            ],
-        )
-            .into_response(),
-        Err(error) => error.into_response(),
+fn build_forward_auth_redirect(
+    origin: &str,
+    target: &ForwardTarget,
+    headers: &HeaderMap,
+) -> Response {
+    // Caddy returns this 303 on the protected origin. Only set browser state on
+    // a document navigation, never on a concurrent asset check. These headers
+    // select a redirect path only, and confer no authority.
+    if single_header(headers, "x-forwarded-method") == Some("GET")
+        && single_header(headers, "x-forwarded-proto") == Some("https")
+        && single_header(headers, "sec-fetch-mode") == Some("navigate")
+        && single_header(headers, "sec-fetch-dest") == Some("document")
+    {
+        return start_forward_login(origin, target, false);
     }
+    (
+        StatusCode::SEE_OTHER,
+        [
+            (header::LOCATION, target.start_url()),
+            (header::CACHE_CONTROL, "no-store".into()),
+        ],
+    )
+        .into_response()
 }
 
 fn html_escape(s: &str) -> String {
@@ -958,49 +979,41 @@ pub async fn verify_auth(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<Response, Response> {
+    let target = ForwardTarget::from_proxy(&headers).map_err(IntoResponse::into_response)?;
+    target
+        .ensure_protected_origin(&state.origin)
+        .map_err(IntoResponse::into_response)?;
     let mut conn = state
         .db_pool
         .acquire()
         .await
         .map_err(|e| AppError::DbError(e).into_response())?;
 
-    let target = ForwardTarget::from_proxy(&headers).map_err(IntoResponse::into_response)?;
-    target
-        .ensure_protected_origin(&state.origin)
-        .map_err(IntoResponse::into_response)?;
     let app = Application::find_matching(&target.host, &target.policy_path, &mut conn)
         .await
         .map_err(IntoResponse::into_response)?
         .ok_or_else(|| AppError::Forbidden.into_response())?;
 
+    let redirect = || build_forward_auth_redirect(&state.origin, &target, &headers);
     // Global Authere API credentials are never valid on a protected upstream.
     let token = cookie_value(&headers, forward::SESSION_COOKIE)
         .or_else(|| {
             single_header(&headers, "authorization").and_then(|value| value.strip_prefix("Bearer "))
         })
-        .ok_or_else(|| build_forward_auth_redirect(&state.origin, &headers))?;
-    let claims = forward::verify_session(token, &target.origin(), &state.signing_key, &mut conn)
-        .await
-        .map_err(|error| match error {
-            AppError::AuthenticationRequired => {
-                build_forward_auth_redirect(&state.origin, &headers)
-            }
-            other => other.into_response(),
-        })?;
-    let user = User::get(claims.sub, &mut conn)
-        .await
-        .map_err(IntoResponse::into_response)?
-        .ok_or_else(|| AppError::AuthenticationRequired.into_response())?;
-    let roles = user
-        .get_roles(&mut conn)
-        .await
-        .map_err(IntoResponse::into_response)?;
-    if !app
-        .check_access_resolved(&roles, &mut conn)
-        .await
-        .map_err(IntoResponse::into_response)?
-    {
-        warn!(user_id = %user.id, host = %target.host, app = %app.name, "forward auth denied: insufficient roles");
+        .ok_or_else(redirect)?;
+    let (claims, identity) = forward::verify_session_with_identity(
+        token,
+        &target.origin(),
+        &state.signing_key,
+        &mut conn,
+    )
+    .await
+    .map_err(|error| match error {
+        AppError::AuthenticationRequired => redirect(),
+        other => other.into_response(),
+    })?;
+    if !app.allows(&identity.roles) {
+        warn!(user_id = %claims.sub, host = %target.host, app = %app.name, "forward auth denied: insufficient roles");
         return Err(build_forward_auth_denied_html(
             &state.origin,
             &headers,
@@ -1010,9 +1023,19 @@ pub async fn verify_auth(
     }
 
     if claims.application_id != app.id {
-        return Err(build_forward_auth_redirect(&state.origin, &headers));
+        return Err(redirect());
     }
-    let mut response_headers = build_auth_headers(&user, &roles, user.email.as_deref());
+    let roles: Vec<_> = identity
+        .roles
+        .iter()
+        .map(|role| role.role_name.as_str())
+        .collect();
+    let mut response_headers = build_auth_headers(
+        claims.sub,
+        &identity.username,
+        &roles,
+        identity.email.as_deref(),
+    );
     response_headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
 
     Ok((StatusCode::OK, response_headers).into_response())
@@ -1043,6 +1066,13 @@ pub async fn forward_auth_start(
     headers: HeaderMap,
     Query(query): Query<ForwardStartQuery>,
 ) -> Result<Response, AppError> {
+    // A subresource following the fallback redirect must not overwrite a
+    // pending document's login state. Older clients may omit Fetch Metadata.
+    if single_header(&headers, "sec-fetch-mode").is_some_and(|mode| mode != "navigate")
+        || single_header(&headers, "sec-fetch-dest").is_some_and(|dest| dest != "document")
+    {
+        return Err(AppError::AuthenticationRequired);
+    }
     let target =
         ForwardTarget::from_callback(&headers, query.redirect_uri.as_deref().unwrap_or("/"))?;
     target.ensure_protected_origin(&state.origin)?;
@@ -1050,22 +1080,28 @@ pub async fn forward_auth_start(
     Application::find_matching(&target.host, &target.policy_path, &mut conn)
         .await?
         .ok_or(AppError::Forbidden)?;
+    Ok(start_forward_login(&state.origin, &target, query.login))
+}
+
+/// Both entry points validate the protected origin and policy before issuing
+/// a fresh nonce. Only the protected host receives the state cookie.
+fn start_forward_login(origin: &str, target: &ForwardTarget, login: bool) -> Response {
+    let origin = origin.trim_end_matches('/');
     let nonce = forward::new_state();
     let continue_path = format!(
         "/api/auth/forward-redirect?redirect_uri={}&state={}",
         urlencoding::encode(target.url.as_str()),
         nonce
     );
-    let location = if query.login {
+    let location = if login {
         format!(
-            "{}/login?redirect_uri={}",
-            state.origin.trim_end_matches('/'),
+            "{origin}/login?redirect_uri={}",
             urlencoding::encode(&continue_path)
         )
     } else {
-        format!("{}{continue_path}", state.origin.trim_end_matches('/'))
+        format!("{origin}{continue_path}")
     };
-    Ok((
+    (
         StatusCode::SEE_OTHER,
         [
             (header::LOCATION, location),
@@ -1074,7 +1110,7 @@ pub async fn forward_auth_start(
             (header::REFERRER_POLICY, "no-referrer".into()),
         ],
     )
-        .into_response())
+        .into_response()
 }
 
 #[derive(Debug, Deserialize)]
@@ -1186,12 +1222,15 @@ pub async fn forward_redirect(
             None,
         ));
     };
+    // The central token exposes names only. Read current assignment IDs for
+    // the same policy check used at callback and on each protected request.
     let user_id = Uuid::parse_str(&claims.sub).map_err(|_| AppError::AuthenticationRequired)?;
-    let user = User::get(user_id, &mut conn)
-        .await?
-        .ok_or(AppError::AuthenticationRequired)?;
-    let roles = user.get_roles(&mut conn).await?;
-    if !app.check_access_resolved(&roles, &mut conn).await? {
+    let roles = if app.required_roles.is_empty() {
+        Vec::new()
+    } else {
+        UserRole::get_for_user(user_id, &mut conn).await?
+    };
+    if !app.allows(&roles) {
         let mut target_headers = HeaderMap::new();
         target_headers.insert(
             "x-forwarded-host",
@@ -1273,11 +1312,8 @@ pub async fn forward_auth_callback(
     if claims.application_id != app.id {
         return Err(AppError::Forbidden);
     }
-    let user = User::get(claims.sub, &mut conn)
-        .await?
-        .ok_or(AppError::AuthenticationRequired)?;
-    let roles = user.get_roles(&mut conn).await?;
-    if !app.check_access_resolved(&roles, &mut conn).await? {
+    let identity = forward::session_identity(&claims, &mut conn).await?;
+    if !app.allows(&identity.roles) {
         return Err(AppError::Forbidden);
     }
 
@@ -1363,18 +1399,12 @@ mod tests {
 
     #[test]
     fn test_build_auth_headers() {
-        let user = User {
-            id: Uuid::nil(),
-            username: "testuser".into(),
-            name: "Test User".into(),
-            email: Some("test@example.com".into()),
-            active: true,
-            created_at: 0,
-            updated_at: 0,
-        };
-        let roles = vec!["admin".into(), "user".into()];
-
-        let headers = build_auth_headers(&user, &roles, user.email.as_deref());
+        let headers = build_auth_headers(
+            Uuid::nil(),
+            "testuser",
+            &["admin", "user"],
+            Some("test@example.com"),
+        );
 
         assert_eq!(
             headers.get("x-auth-user").unwrap(),
@@ -1387,18 +1417,7 @@ mod tests {
 
     #[test]
     fn test_build_auth_headers_no_email() {
-        let user = User {
-            id: Uuid::nil(),
-            username: "testuser".into(),
-            name: "Test User".into(),
-            email: None,
-            active: true,
-            created_at: 0,
-            updated_at: 0,
-        };
-        let roles = vec!["user".into()];
-
-        let headers = build_auth_headers(&user, &roles, None);
+        let headers = build_auth_headers(Uuid::nil(), "testuser", &["user"], None);
 
         assert_eq!(headers.get("x-auth-email").unwrap(), "");
         assert_eq!(headers.get("x-auth-username").unwrap(), "testuser");
@@ -1407,17 +1426,8 @@ mod tests {
 
     #[test]
     fn test_build_auth_headers_empty_roles() {
-        let user = User {
-            id: Uuid::nil(),
-            username: "testuser".into(),
-            name: "Test".into(),
-            email: None,
-            active: true,
-            created_at: 0,
-            updated_at: 0,
-        };
+        let headers = build_auth_headers(Uuid::nil(), "testuser", &[], None);
 
-        let headers = build_auth_headers(&user, &[], None);
         assert_eq!(headers.get("x-auth-roles").unwrap(), "");
     }
 
@@ -1436,7 +1446,8 @@ mod tests {
         headers.insert("x-forwarded-host", "flood.example.com".parse().unwrap());
         headers.insert("x-forwarded-uri", "/some/path".parse().unwrap());
 
-        let resp = build_forward_auth_redirect("https://auth.example.com", &headers);
+        let target = ForwardTarget::from_proxy(&headers).unwrap();
+        let resp = build_forward_auth_redirect("https://auth.example.com", &target, &headers);
 
         assert_eq!(resp.status(), StatusCode::SEE_OTHER);
         assert_eq!(
@@ -1447,10 +1458,7 @@ mod tests {
 
     #[test]
     fn forward_auth_redirect_rejects_missing_host() {
-        let headers = HeaderMap::new();
-        let resp = build_forward_auth_redirect("https://auth.example.com", &headers);
-
-        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        assert!(ForwardTarget::from_proxy(&HeaderMap::new()).is_err());
     }
 
     #[test]
@@ -1459,7 +1467,8 @@ mod tests {
         headers.insert("x-forwarded-host", "app.example.com".parse().unwrap());
         headers.insert("x-forwarded-uri", "/".parse().unwrap());
 
-        let resp = build_forward_auth_redirect("https://auth.example.com", &headers);
+        let target = ForwardTarget::from_proxy(&headers).unwrap();
+        let resp = build_forward_auth_redirect("https://auth.example.com", &target, &headers);
 
         assert!(extract_location(&resp).starts_with("https://app.example.com/"));
     }
@@ -1471,7 +1480,8 @@ mod tests {
         headers.insert("x-forwarded-host", "app.example.com".parse().unwrap());
         headers.insert("x-forwarded-uri", "/".parse().unwrap());
 
-        let resp = build_forward_auth_redirect("https://auth.example.com", &headers);
+        let target = ForwardTarget::from_proxy(&headers).unwrap();
+        let resp = build_forward_auth_redirect("https://auth.example.com", &target, &headers);
 
         assert_eq!(
             extract_location(&resp),

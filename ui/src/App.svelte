@@ -4,23 +4,15 @@
   import { consoleLink, consolePage } from './lib/navigation';
   import Button from './lib/components/Button.svelte';
   import Icon from './lib/components/Icon.svelte';
-  import Shell from './lib/components/Shell.svelte';
   import Toast from './lib/components/Toast.svelte';
   import { toasts } from './lib/toast.svelte';
 
   import Login from './routes/Login.svelte';
   import Register from './routes/Register.svelte';
   import ResetPassword from './routes/ResetPassword.svelte';
-  import Account from './routes/Account.svelte';
-  import Credentials from './routes/Credentials.svelte';
-  import Users from './routes/admin/Users.svelte';
-  import Roles from './routes/admin/Roles.svelte';
-  import Applications from './routes/admin/Applications.svelte';
-  import AuditLog from './routes/admin/AuditLog.svelte';
-  import Settings from './routes/admin/Settings.svelte';
-  import Invitations from './routes/admin/Invitations.svelte';
 
   let me = $state<Me | null>(null);
+  let views = $state.raw<typeof import('./routes/console') | null>(null);
   let current = $state(new URL(window.location.href));
   const page = $derived(consolePage(current.pathname) ?? 'users');
   let profileStatus = $state<'ready' | 'loading' | 'failed'>('ready');
@@ -36,15 +28,23 @@
   onMount(async () => {
     if (['/login', '/register', '/reset-password'].includes(location.pathname)) return;
     try {
-      me = await getMe();
-      current = signedInLocation(me);
+      // Fetch the console alongside the session. A missing chunk after a deploy
+      // needs a page reload, while a failed session still goes to login.
+      const [user, pages] = await Promise.all([
+        getMe(),
+        import('./routes/console').catch(() => null),
+      ]);
+      // Set the route before mounting the keyed page so it only fetches once.
+      current = signedInLocation(user);
+      views = pages;
+      me = user;
     } catch {
       const redirectUri = encodeURIComponent(location.pathname + location.search);
       location.href = `/login?redirect_uri=${redirectUri}`;
       return;
     }
 
-    if (sessionStorage.getItem('authere:registrationSuccess') === '1') {
+    if (views && sessionStorage.getItem('authere:registrationSuccess') === '1') {
       sessionStorage.removeItem('authere:registrationSuccess');
       toasts.success('Account created successfully.');
     }
@@ -113,21 +113,21 @@
   <Register />
 {:else if current.pathname === '/reset-password'}
   <ResetPassword />
-{:else if me}
-  <Shell activePage={page} username={me.username} roles={me.roles}>
+{:else if me && views}
+  <views.Shell activePage={page} username={me.username} roles={me.roles}>
     {#key current}
       {#if page === 'users'}
-        <Users {onupdated} />
+        <views.Users {onupdated} />
       {:else if page === 'roles'}
-        <Roles />
+        <views.Roles />
       {:else if page === 'applications'}
-        <Applications />
+        <views.Applications />
       {:else if page === 'audit'}
-        <AuditLog />
+        <views.AuditLog />
       {:else if page === 'settings'}
-        <Settings />
+        <views.Settings />
       {:else if page === 'invitations'}
-        <Invitations />
+        <views.Invitations />
       {:else if page === 'account'}
         {#if profileStatus === 'loading'}
           <p class="au-loading au-fg-3" role="status"><Icon name="circle-notch" /> Loading profile…</p>
@@ -137,13 +137,18 @@
             <Button onclick={() => checkSession(true)}>Try again</Button>
           </div>
         {:else}
-          <Account {me} {onupdated} />
+          <views.Account {me} {onupdated} />
         {/if}
       {:else if page === 'credentials'}
-        <Credentials />
+        <views.Credentials />
       {/if}
     {/key}
-  </Shell>
+  </views.Shell>
+{:else if me}
+  <div class="au-loading">
+    <p role="alert">Could not load the console.</p>
+    <Button onclick={() => location.reload()}>Reload</Button>
+  </div>
 {/if}
 
 <Toast items={toasts.items} onremove={(id) => toasts.remove(id)} />

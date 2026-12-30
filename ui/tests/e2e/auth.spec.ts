@@ -1,7 +1,28 @@
 import { test, expect } from './fixtures';
-import { createUser } from './helpers/api';
+import { createUser, loginPageAsAdmin } from './helpers/api';
 
 test.describe('login form', () => {
+  test('defers console scripts and styles until the console opens', async ({ page, appURL }) => {
+    // Track distinct assets so cache hits and repeated entry requests count once.
+    const scripts = new Set<string>();
+    const styles = new Set<string>();
+    page.on('request', request => {
+      if (request.resourceType() === 'script') scripts.add(request.url());
+      if (request.resourceType() === 'stylesheet') styles.add(request.url());
+    });
+
+    await page.goto(`${appURL}/login`);
+    await expect(page.getByLabel('Username')).toBeVisible();
+    await loginPageAsAdmin(page, appURL);
+    const loginScripts = scripts.size;
+    const loginStyles = styles.size;
+
+    await page.goto(`${appURL}/admin`);
+    await expect(page.getByRole('navigation', { name: 'Primary' })).toBeVisible();
+    expect(scripts.size).toBeGreaterThan(loginScripts);
+    expect(styles.size).toBeGreaterThan(loginStyles);
+  });
+
   test('signs in and redirects to /admin for admin users', async ({ page, appURL }) => {
     await page.goto(`${appURL}/login`);
     await page.getByLabel('Username').fill('e2e_admin');

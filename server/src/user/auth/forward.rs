@@ -8,8 +8,9 @@ use sha2::{Digest, Sha256};
 use sqlx::SqliteConnection;
 use uuid::Uuid;
 
-use super::token::{Claims, verify_user_session};
+use super::token::{Claims, verify_session_version, verify_user_session};
 use crate::errors::AppError;
+use crate::role::UserRole;
 
 pub const SESSION_COOKIE: &str = "__Host-authere_forward";
 pub const STATE_COOKIE: &str = "__Host-authere_forward_state";
@@ -25,6 +26,13 @@ pub struct ForwardSession {
     pub exp: i64,
     pub session_version: Option<i64>,
     pub typ: String,
+}
+
+/// Current database values, never serialized into the host-scoped cookie.
+pub(crate) struct ForwardIdentity {
+    pub username: String,
+    pub email: Option<String>,
+    pub roles: Vec<UserRole>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -123,10 +131,7 @@ pub async fn issue_handoff(
         typ: "forward-handoff".into(),
     };
     let token = sign(&handoff, key)?;
-    sqlx::query("DELETE FROM forward_handoffs WHERE expires_at <= ?")
-        .bind(now())
-        .execute(&mut *conn)
-        .await?;
+    // Redemption enforces expiry atomically. The periodic session sweep prunes unused rows.
     sqlx::query("INSERT INTO forward_handoffs (id, user_id, expires_at) VALUES (?, ?, ?)")
         .bind(&handoff.jti)
         .bind(user_id)
@@ -185,6 +190,16 @@ pub async fn verify_session(
     key: &SigningKey,
     conn: &mut SqliteConnection,
 ) -> Result<ForwardSession, AppError> {
+    let (claims, _) = verify_session_with_identity(token, target_origin, key, conn).await?;
+    Ok(claims)
+}
+
+pub(crate) async fn verify_session_with_identity(
+    token: &str,
+    target_origin: &str,
+    key: &SigningKey,
+    conn: &mut SqliteConnection,
+) -> Result<(ForwardSession, ForwardIdentity), AppError> {
     let claims = decode::<ForwardSession>(
         token,
         &DecodingKey::from_ed_der(&key.verifying_key().to_bytes()),
@@ -195,8 +210,53 @@ pub async fn verify_session(
     if claims.typ != "forward-session" || claims.exp <= now() {
         return Err(AppError::AuthenticationRequired);
     }
-    verify_user_session(claims.sub, claims.iat, claims.session_version, conn).await?;
-    Ok(claims)
+    let identity = session_identity(&claims, conn).await?;
+    Ok((claims, identity))
+}
+
+/// Read revocation state, header values and role assignments from one SQLite
+/// snapshot. A roleless user can still access apps without role requirements.
+pub(crate) async fn session_identity(
+    claims: &ForwardSession,
+    conn: &mut SqliteConnection,
+) -> Result<ForwardIdentity, AppError> {
+    let rows = sqlx::query!(
+        r#"SELECT u.token_version, u.username, u.email,
+                  r.id AS "role_id?: Uuid", r.name AS "role_name?"
+           FROM users u
+           LEFT JOIN user_roles ur ON ur.user_id = u.id
+           LEFT JOIN roles r ON r.id = ur.role_id
+           WHERE u.id = ? AND u.active = 1"#,
+        claims.sub
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    let user = rows.first().ok_or(AppError::AuthenticationRequired)?;
+    verify_session_version(
+        claims.sub,
+        claims.iat,
+        claims.session_version,
+        user.token_version,
+        conn,
+    )
+    .await?;
+    if claims.exp <= now() {
+        return Err(AppError::AuthenticationRequired);
+    }
+    Ok(ForwardIdentity {
+        username: user.username.clone(),
+        email: user.email.clone(),
+        roles: rows
+            .into_iter()
+            .filter_map(|row| {
+                Some(UserRole {
+                    user_id: claims.sub,
+                    role_id: row.role_id?,
+                    role_name: row.role_name?,
+                })
+            })
+            .collect(),
+    })
 }
 
 pub fn session_cookie(token: &str, lifetime: i64) -> String {
