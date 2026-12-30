@@ -57,10 +57,14 @@ test.describe('admin applications', () => {
     const dialog = page.getByRole('dialog');
     await dialog.getByLabel('Name', { exact: true }).fill('Test client');
     await dialog.getByLabel('Type').selectOption('oidc');
+    const signing = dialog.getByLabel('ID token signing algorithm');
+    await expect(signing).toHaveValue('false');
+    await signing.selectOption({ label: 'ES256 (P-256)' });
     const redirects = dialog.getByLabel('Redirect URIs (one per line)');
     await redirects.fill('https://client.example.com/auth');
     await dialog.getByRole('button', { name: 'Create application' }).click();
     await expect(dialog.getByRole('button', { name: 'Copy client secret' })).toBeVisible();
+    await expect(dialog).toContainText('id_token_signed_response_alg = ES256');
     await page.keyboard.press('Escape');
 
     await page.getByRole('button', { name: 'Test client', exact: true }).press('Enter');
@@ -82,6 +86,14 @@ test.describe('admin applications', () => {
     await page.getByRole('button', { name: 'New client name' }).click();
     await expect(redirects).toHaveValue(uris);
     await expect(dialog).toContainText('Confidential OIDC client');
+    await expect(signing).toHaveValue('true');
+    await signing.selectOption({ label: 'EdDSA (Ed25519, default)' });
+    await save.click();
+    await expect(dialog).toHaveCount(0);
+    await page.reload();
+    await page.getByRole('button', { name: 'New client name' }).click();
+    await dialog.getByRole('button', { name: 'Config', exact: true }).click();
+    await expect(dialog).toContainText('id_token_signed_response_alg = EdDSA');
   });
 
   test('retries failed role loading before enabling the editor', async ({ adminPage: page, appURL }) => {

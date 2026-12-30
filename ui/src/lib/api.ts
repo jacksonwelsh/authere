@@ -32,6 +32,7 @@ export interface Application {
   oidc_post_logout_redirect_uris: string[];
   /** True for confidential (has client_secret) OIDC clients. Always false for forward_auth. */
   oidc_confidential: boolean;
+  oidc_es256: boolean;
   created_at: number;
   updated_at: number;
 }

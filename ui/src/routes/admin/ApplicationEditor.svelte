@@ -28,6 +28,7 @@
   let path = $state(initial?.path_prefix ?? '');
   let enabled = $state(initial?.enabled ?? true);
   let confidential = $state(initial?.oidc_confidential ?? true);
+  let es256 = $state(initial?.oidc_es256 ?? false);
   let redirects = $state(initial?.oidc_redirect_uris.join('\n') ?? '');
   let logoutRedirects = $state(initial?.oidc_post_logout_redirect_uris.join('\n') ?? '');
   let selected = $state([...(initial?.required_roles ?? [])]);
@@ -82,6 +83,7 @@
       data.oidc_redirect_uris = lines(redirects);
       data.oidc_post_logout_redirect_uris = lines(logoutRedirects);
       if (!app) data.oidc_confidential = confidential;
+      if (es256 !== (app?.oidc_es256 ?? false)) data.oidc_es256 = es256;
     } else {
       data.enabled = enabled;
     }
@@ -148,6 +150,13 @@
               </select>
             </div>
           {/if}
+          <div class="field">
+            <label class="au-nano au-fg-3" for="id-token-signing">ID token signing algorithm</label>
+            <select id="id-token-signing" class="au-input" bind:value={es256}>
+              <option value={false}>EdDSA (Ed25519, default)</option>
+              <option value={true}>ES256 (P-256)</option>
+            </select>
+          </div>
           <div class="field">
             <label class="au-nano au-fg-3" for="redirect-uris">Redirect URIs (one per line)</label>
             <textarea id="redirect-uris" class="au-input" bind:value={redirects} rows="2"

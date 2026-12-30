@@ -244,6 +244,7 @@ dependencies = [
  "aes-gcm 0.10.3",
  "anyhow",
  "argon2",
+ "aws-lc-rs",
  "axum",
  "axum-extra",
  "base64 0.22.1",

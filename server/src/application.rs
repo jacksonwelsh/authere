@@ -62,6 +62,8 @@ pub struct Application {
     /// True when the OIDC client has a shared secret; false means it is a public client
     /// authenticated only via PKCE.
     pub oidc_confidential: bool,
+    /// Sign ID tokens for this client with ES256. Other tokens keep using EdDSA.
+    pub oidc_es256: bool,
     pub created_at: i64,
     pub updated_at: i64,
 
@@ -86,6 +88,8 @@ pub struct CreateApplicationInput {
     /// If true (default for OIDC apps), a client secret is generated and returned once.
     /// If false, the app is a public client — PKCE-only, no secret.
     pub oidc_confidential: Option<bool>,
+    /// Use ES256 for ID tokens. Defaults to false (EdDSA).
+    pub oidc_es256: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -97,6 +101,8 @@ pub struct UpdateApplicationInput {
     pub enabled: Option<bool>,
     pub oidc_redirect_uris: Option<Vec<String>>,
     pub oidc_post_logout_redirect_uris: Option<Vec<String>>,
+    /// Leave the signing algorithm unchanged when omitted.
+    pub oidc_es256: Option<bool>,
 }
 
 /// Only the selected forward policy needs its role list decoded.
@@ -137,6 +143,7 @@ struct ApplicationRow {
     oidc_client_secret_hash: Option<String>,
     oidc_redirect_uris: Option<String>,
     oidc_post_logout_redirect_uris: Option<String>,
+    oidc_es256: bool,
 }
 
 impl From<ApplicationRow> for Application {
@@ -172,6 +179,7 @@ impl From<ApplicationRow> for Application {
             oidc_redirect_uris,
             oidc_post_logout_redirect_uris,
             oidc_confidential,
+            oidc_es256: row.oidc_es256,
             created_at: row.created_at,
             updated_at: row.updated_at,
             oidc_client_secret_hash: row.oidc_client_secret_hash,
@@ -230,6 +238,7 @@ impl Application {
             oidc_redirect_uris: input.oidc_redirect_uris.unwrap_or_default(),
             oidc_post_logout_redirect_uris: input.oidc_post_logout_redirect_uris.unwrap_or_default(),
             oidc_confidential: false,
+            oidc_es256: input.oidc_es256.unwrap_or(false),
             created_at: now,
             updated_at: now,
             oidc_client_secret_hash: None,
@@ -261,7 +270,7 @@ impl Application {
         let rows: Vec<ApplicationRow> = sqlx::query_as(
             r#"SELECT id, name, slug, host_pattern, path_prefix, required_roles, enabled,
                       created_at, updated_at, app_type, oidc_client_id, oidc_client_secret_hash,
-                      oidc_redirect_uris, oidc_post_logout_redirect_uris
+                      oidc_redirect_uris, oidc_post_logout_redirect_uris, oidc_es256
                FROM applications ORDER BY name"#
         )
         .fetch_all(conn)
@@ -275,7 +284,7 @@ impl Application {
         let rows: Vec<ApplicationRow> = sqlx::query_as(
             r#"SELECT id, name, slug, host_pattern, path_prefix, required_roles, enabled,
                       created_at, updated_at, app_type, oidc_client_id, oidc_client_secret_hash,
-                      oidc_redirect_uris, oidc_post_logout_redirect_uris
+                      oidc_redirect_uris, oidc_post_logout_redirect_uris, oidc_es256
                FROM applications WHERE enabled = 1 ORDER BY name"#
         )
         .fetch_all(conn)
@@ -289,7 +298,7 @@ impl Application {
         let row: Option<ApplicationRow> = sqlx::query_as(
             r#"SELECT id, name, slug, host_pattern, path_prefix, required_roles, enabled,
                       created_at, updated_at, app_type, oidc_client_id, oidc_client_secret_hash,
-                      oidc_redirect_uris, oidc_post_logout_redirect_uris
+                      oidc_redirect_uris, oidc_post_logout_redirect_uris, oidc_es256
                FROM applications WHERE slug = ?"#
         )
         .bind(slug)
@@ -307,7 +316,7 @@ impl Application {
         let row: Option<ApplicationRow> = sqlx::query_as(
             r#"SELECT id, name, slug, host_pattern, path_prefix, required_roles, enabled,
                       created_at, updated_at, app_type, oidc_client_id, oidc_client_secret_hash,
-                      oidc_redirect_uris, oidc_post_logout_redirect_uris
+                      oidc_redirect_uris, oidc_post_logout_redirect_uris, oidc_es256
                FROM applications WHERE oidc_client_id = ? AND app_type = 'oidc'"#
         )
         .bind(client_id)
@@ -480,6 +489,9 @@ impl Application {
         if let Some(uris) = input.oidc_post_logout_redirect_uris {
             self.oidc_post_logout_redirect_uris = uris;
         }
+        if let Some(es256) = input.oidc_es256 {
+            self.oidc_es256 = es256;
+        }
 
         // Updates must preserve the same redirect and host policy enforced at creation.
         // Validate the full candidate before any database write.
@@ -494,6 +506,7 @@ impl Application {
             oidc_redirect_uris: Some(self.oidc_redirect_uris.clone()),
             oidc_post_logout_redirect_uris: Some(self.oidc_post_logout_redirect_uris.clone()),
             oidc_confidential: Some(self.oidc_confidential),
+            oidc_es256: Some(self.oidc_es256),
         })?;
 
         self.updated_at = current_timestamp();
@@ -509,7 +522,7 @@ impl Application {
         sqlx::query!(
             r#"UPDATE applications SET name = ?, host_pattern = ?, path_prefix = ?,
                       required_roles = ?, enabled = ?, updated_at = ?,
-                      oidc_redirect_uris = ?, oidc_post_logout_redirect_uris = ?
+                      oidc_redirect_uris = ?, oidc_post_logout_redirect_uris = ?, oidc_es256 = ?
                WHERE id = ?"#,
             self.name,
             self.host_pattern,
@@ -519,6 +532,7 @@ impl Application {
             self.updated_at,
             redirect_uris_json,
             post_logout_json,
+            self.oidc_es256,
             self.id
         )
         .execute(conn)
@@ -554,6 +568,9 @@ impl Application {
         }
 
         let app_type = input.app_type.unwrap_or(AppType::ForwardAuth);
+        if app_type != AppType::Oidc && input.oidc_es256 == Some(true) {
+            errors.push("Only OIDC applications can select an ID token signing algorithm".into());
+        }
         match app_type {
             AppType::Ssh => {
                 if input.host_pattern.is_some() || input.path_prefix.is_some()
@@ -706,8 +723,8 @@ impl DbEntity for Application {
             r#"INSERT INTO applications (id, name, slug, host_pattern, path_prefix, required_roles,
                                         enabled, created_at, updated_at, app_type,
                                         oidc_client_id, oidc_client_secret_hash,
-                                        oidc_redirect_uris, oidc_post_logout_redirect_uris)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
+                                        oidc_redirect_uris, oidc_post_logout_redirect_uris, oidc_es256)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
             self.id,
             self.name,
             self.slug,
@@ -722,6 +739,7 @@ impl DbEntity for Application {
             self.oidc_client_secret_hash,
             redirect_uris_json,
             post_logout_json,
+            self.oidc_es256,
         )
         .execute(conn)
         .await?;
@@ -733,7 +751,7 @@ impl DbEntity for Application {
         let row: Option<ApplicationRow> = sqlx::query_as(
             r#"SELECT id, name, slug, host_pattern, path_prefix, required_roles, enabled,
                       created_at, updated_at, app_type, oidc_client_id, oidc_client_secret_hash,
-                      oidc_redirect_uris, oidc_post_logout_redirect_uris
+                      oidc_redirect_uris, oidc_post_logout_redirect_uris, oidc_es256
                FROM applications WHERE id = ?"#
         )
         .bind(id)
@@ -762,6 +780,7 @@ mod tests {
             oidc_redirect_uris: vec![],
             oidc_post_logout_redirect_uris: vec![],
             oidc_confidential: false,
+            oidc_es256: false,
             created_at: 0,
             updated_at: 0,
             oidc_client_secret_hash: None,
@@ -913,6 +932,7 @@ mod tests {
             oidc_redirect_uris: None,
             oidc_post_logout_redirect_uris: None,
             oidc_confidential: None,
+            oidc_es256: None,
         };
         assert!(Application::validate_input(&input).is_ok());
     }
@@ -930,6 +950,7 @@ mod tests {
             oidc_redirect_uris: None,
             oidc_post_logout_redirect_uris: None,
             oidc_confidential: None,
+            oidc_es256: None,
         };
         assert!(Application::validate_input(&input).is_err());
     }
@@ -947,6 +968,7 @@ mod tests {
             oidc_redirect_uris: None,
             oidc_post_logout_redirect_uris: None,
             oidc_confidential: None,
+            oidc_es256: None,
         };
         assert!(Application::validate_input(&input).is_err());
     }
@@ -964,6 +986,7 @@ mod tests {
             oidc_redirect_uris: None,
             oidc_post_logout_redirect_uris: None,
             oidc_confidential: None,
+            oidc_es256: None,
         };
         assert!(Application::validate_input(&input).is_err());
     }
@@ -981,6 +1004,7 @@ mod tests {
             oidc_redirect_uris: None,
             oidc_post_logout_redirect_uris: None,
             oidc_confidential: None,
+            oidc_es256: None,
         };
         assert!(Application::validate_input(&input).is_err());
     }
@@ -998,6 +1022,7 @@ mod tests {
             oidc_redirect_uris: Some(vec!["https://app.example.com/cb".into()]),
             oidc_post_logout_redirect_uris: None,
             oidc_confidential: Some(true),
+            oidc_es256: None,
         };
         assert!(Application::validate_input(&input).is_ok());
     }
@@ -1015,6 +1040,7 @@ mod tests {
             oidc_redirect_uris: Some(vec!["http://evil.example.com/cb".into()]),
             oidc_post_logout_redirect_uris: None,
             oidc_confidential: None,
+            oidc_es256: None,
         };
         assert!(Application::validate_input(&input).is_err());
     }
@@ -1032,6 +1058,7 @@ mod tests {
             oidc_redirect_uris: Some(vec!["http://localhost:8080/cb".into()]),
             oidc_post_logout_redirect_uris: None,
             oidc_confidential: Some(false),
+            oidc_es256: None,
         };
         assert!(Application::validate_input(&input).is_ok());
     }
@@ -1049,6 +1076,7 @@ mod tests {
             oidc_redirect_uris: Some(vec!["https://app.example.com/cb#frag".into()]),
             oidc_post_logout_redirect_uris: None,
             oidc_confidential: None,
+            oidc_es256: None,
         };
         assert!(Application::validate_input(&input).is_err());
     }
@@ -1073,6 +1101,7 @@ mod tests {
             oidc_redirect_uris: Some(vec!["https://app.example.com/cb".into()]),
             oidc_post_logout_redirect_uris: None,
             oidc_confidential: None,
+            oidc_es256: None,
         });
         app.save(&mut conn).await.unwrap();
         for update in [
@@ -1081,12 +1110,14 @@ mod tests {
                 required_roles: None, enabled: None,
                 oidc_redirect_uris: Some(vec!["http://remote.example.com/cb".into()]),
                 oidc_post_logout_redirect_uris: None,
+                oidc_es256: None,
             },
             UpdateApplicationInput {
                 name: None, host_pattern: None, path_prefix: None,
                 required_roles: None, enabled: None,
                 oidc_redirect_uris: None,
                 oidc_post_logout_redirect_uris: Some(vec!["https://app.example.com/out#fragment".into()]),
+                oidc_es256: None,
             },
         ] {
             app = Application::get(app.id, &mut conn).await.unwrap().unwrap();
@@ -1094,6 +1125,63 @@ mod tests {
             let stored = Application::get(app.id, &mut conn).await.unwrap().unwrap();
             assert_eq!(stored.oidc_redirect_uris, vec!["https://app.example.com/cb"]);
             assert!(stored.oidc_post_logout_redirect_uris.is_empty());
+        }
+    }
+
+    #[test]
+    fn es256_only_applies_to_oidc_clients() {
+        for app_type in ["forward_auth", "ssh"] {
+            let mut input: CreateApplicationInput = serde_json::from_value(serde_json::json!({
+                "name": "Example",
+                "slug": "example",
+                "app_type": app_type,
+                "oidc_es256": true
+            }))
+            .unwrap();
+            if app_type == "forward_auth" {
+                input.host_pattern = Some("app.example.com".into());
+            }
+            assert!(Application::validate_input(&input).is_err());
+            input.oidc_es256 = Some(false);
+            assert!(Application::validate_input(&input).is_ok());
+        }
+    }
+
+    #[tokio::test]
+    async fn oidc_signing_choice_survives_unrelated_edits_and_can_be_reversed() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::migrate!("../migrations").run(&pool).await.unwrap();
+        let mut conn = pool.acquire().await.unwrap();
+        let input = serde_json::from_value(serde_json::json!({
+            "name": "Example",
+            "slug": "example",
+            "app_type": "oidc",
+            "oidc_redirect_uris": ["https://app.example.com/callback"],
+            "oidc_es256": true
+        }))
+        .unwrap();
+        let (app, secret) = Application::new_oidc(input);
+        app.save(&mut conn).await.unwrap();
+        let client_id = app.oidc_client_id.as_deref().unwrap();
+        for (changes, expected) in [
+            (serde_json::json!({ "name": "Renamed" }), true),
+            (serde_json::json!({ "oidc_es256": false }), false),
+            (serde_json::json!({ "oidc_es256": true }), true),
+        ] {
+            let mut stored = Application::get(app.id, &mut conn).await.unwrap().unwrap();
+            stored.update(serde_json::from_value(changes).unwrap(), &mut conn).await.unwrap();
+            let client = Application::get_by_oidc_client_id(client_id, &mut conn)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(client.oidc_es256, expected);
+            assert!(client.verify_client_secret(secret.as_deref().unwrap()));
+            let listed = Application::list(&mut conn).await.unwrap();
+            assert_eq!(listed[0].oidc_es256, expected);
         }
     }
 
@@ -1147,11 +1235,13 @@ mod tests {
             oidc_redirect_uris: Some(vec!["https://app.example.com/cb".into()]),
             oidc_post_logout_redirect_uris: None,
             oidc_confidential: Some(true),
+            oidc_es256: None,
         };
         let (app, secret) = Application::new_oidc(input);
         assert_eq!(app.app_type, AppType::Oidc);
         assert!(app.oidc_client_id.is_some());
         assert!(app.oidc_confidential);
+        assert!(!app.oidc_es256);
         assert!(secret.is_some());
         assert!(app.verify_client_secret(&secret.unwrap()));
     }
@@ -1169,6 +1259,7 @@ mod tests {
             oidc_redirect_uris: Some(vec!["https://spa.example.com/cb".into()]),
             oidc_post_logout_redirect_uris: None,
             oidc_confidential: Some(false),
+            oidc_es256: None,
         };
         let (app, secret) = Application::new_oidc(input);
         assert!(secret.is_none());

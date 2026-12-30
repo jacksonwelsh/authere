@@ -29,6 +29,7 @@ async fn state() -> AppState {
         oidc_token_rate_limiter: RateLimiter::new(RateLimitConfig::default()),
         signing_key: Arc::new(SigningKey::generate(&mut rand::rngs::OsRng)),
         signing_kid: "test".into(),
+        oidc_es256_key: Arc::new(authere_server::oidc::es256::Es256Key::generate().unwrap()),
         origin: "https://auth.example.com".into(),
         shutdown: Arc::new(tokio::sync::Notify::new()),
     }

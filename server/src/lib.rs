@@ -39,6 +39,8 @@ pub struct AppState {
     pub signing_key: Arc<SigningKey>,
     /// UUID of the `default` signing key — used as JWT `kid` and JWKS `kid`.
     pub signing_kid: String,
+    /// Dedicated ES256 ID-token key for clients that opt in.
+    pub oidc_es256_key: Arc<oidc::es256::Es256Key>,
     pub origin: String,
     pub shutdown: Arc<Notify>,
 }

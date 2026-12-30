@@ -95,6 +95,7 @@ impl Fixture {
             oidc_token_rate_limiter: limiter,
             signing_key: key,
             signing_kid: "test".into(),
+            oidc_es256_key: Arc::new(authere_server::oidc::es256::Es256Key::generate().unwrap()),
             origin: ORIGIN.into(),
             shutdown: Arc::new(tokio::sync::Notify::new()),
         };

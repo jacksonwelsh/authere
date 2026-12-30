@@ -45,6 +45,7 @@ async fn setup() -> Router {
         oidc_redirect_uris: None,
         oidc_post_logout_redirect_uris: None,
         oidc_confidential: None,
+        oidc_es256: None,
     });
     app.save(&mut conn).await.unwrap();
 
@@ -60,6 +61,7 @@ async fn setup() -> Router {
         oidc_redirect_uris: None,
         oidc_post_logout_redirect_uris: None,
         oidc_confidential: None,
+        oidc_es256: None,
     });
     disabled.enabled = false;
     disabled.save(&mut conn).await.unwrap();
@@ -77,6 +79,7 @@ async fn setup() -> Router {
         oidc_redirect_uris: Some(vec!["https://oidc.example.com/cb".into()]),
         oidc_post_logout_redirect_uris: None,
         oidc_confidential: Some(true),
+        oidc_es256: None,
     });
     oidc_app.save(&mut conn).await.unwrap();
 
@@ -94,6 +97,7 @@ async fn setup() -> Router {
         }),
         signing_key,
         signing_kid: "test-kid".into(),
+        oidc_es256_key: Arc::new(authere_server::oidc::es256::Es256Key::generate().unwrap()),
         origin: "https://authere.example".into(),
         shutdown: Arc::new(tokio::sync::Notify::new()),
     };

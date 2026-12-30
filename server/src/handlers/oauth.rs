@@ -211,7 +211,7 @@ fn build_discovery(origin: &str) -> DiscoveryDocument {
         jwks_uri: format!("{origin}/.well-known/jwks.json"),
         response_types_supported: vec!["code".into()],
         subject_types_supported: vec!["public".into()],
-        id_token_signing_alg_values_supported: vec!["EdDSA".into()],
+        id_token_signing_alg_values_supported: vec!["EdDSA".into(), "ES256".into()],
         scopes_supported: vec![
             "openid".into(),
             "profile".into(),
@@ -263,7 +263,11 @@ pub async fn discovery(State(state): State<AppState>) -> axum::Json<DiscoveryDoc
     tag = OIDC_TAG,
 )]
 pub async fn jwks(State(state): State<AppState>) -> axum::Json<serde_json::Value> {
-    let set = build_jwks(&state.signing_key, &state.signing_kid);
+    let set = build_jwks(
+        &state.signing_key,
+        &state.signing_kid,
+        &state.oidc_es256_key,
+    );
     axum::Json(serde_json::to_value(set).unwrap_or(json!({"keys": []})))
 }
 
@@ -784,6 +788,7 @@ pub async fn token(
         consumed.auth_time,
         &state.signing_key,
         &state.signing_kid,
+        &state.oidc_es256_key,
         consumed.session_version,
         consumed.session_exp,
     ) {
@@ -1023,22 +1028,21 @@ async fn end_session_response(
     // An ID token hint identifies a client and user; it is not authority to revoke
     // arbitrary users' sessions. Decode the ID token shape to reject access tokens.
     let hint = if let Some(hint) = q.id_token_hint.as_deref() {
-        let mut validation = jsonwebtoken::Validation::new(jsonwebtoken::Algorithm::EdDSA);
-        validation.set_required_spec_claims(&["sub", "iss", "aud", "iat", "exp"]);
-        validation.set_issuer(&[&state.origin]);
-        validation.validate_exp = false;
-        validation.validate_aud = false;
-        let decoding_key =
-            jsonwebtoken::DecodingKey::from_ed_der(&state.signing_key.verifying_key().to_bytes());
-        match jsonwebtoken::decode::<token::IdTokenClaims>(hint, &decoding_key, &validation) {
-            Ok(data) => Some(data.claims),
-            Err(_) => return OAuthError::InvalidRequest("invalid id_token_hint").into_response(),
+        match token::verify_id_token_hint(
+            hint,
+            &state.origin,
+            &state.signing_key,
+            &state.signing_kid,
+            &state.oidc_es256_key,
+        ) {
+            Ok(data) if !data.claims.aud.is_empty() => Some(data),
+            _ => return OAuthError::InvalidRequest("invalid id_token_hint").into_response(),
         }
     } else {
         None
     };
     if let (Some(client_id), Some(hint)) = (q.client_id.as_deref(), hint.as_ref())
-        && client_id != hint.aud
+        && client_id != hint.claims.aud
     {
         return OAuthError::InvalidRequest("client_id does not match id_token_hint")
             .into_response();
@@ -1046,17 +1050,24 @@ async fn end_session_response(
     let client_id = q
         .client_id
         .as_deref()
-        .or_else(|| hint.as_ref().map(|hint| hint.aud.as_str()));
+        .or_else(|| hint.as_ref().map(|hint| hint.claims.aud.as_str()));
     let app = match client_id {
         Some(id) if !id.is_empty() => {
             match Application::get_by_oidc_client_id(id, &mut conn).await {
-                Ok(Some(app)) if app.enabled => Some(app),
+                Ok(Some(app)) if app.enabled && app.app_type == AppType::Oidc => Some(app),
                 Ok(_) => return OAuthError::InvalidClient.into_response(),
                 Err(_) => return OAuthError::ServerError.into_response(),
             }
         }
         _ => None,
     };
+
+    if let (Some(hint), Some(app)) = (&hint, &app)
+        && app.oidc_es256 != (hint.header.alg == jsonwebtoken::Algorithm::ES256)
+    {
+        return OAuthError::InvalidRequest("invalid id_token_hint").into_response();
+    }
+    let hint = hint.as_ref().map(|data| &data.claims);
 
     let session = if require_matching_session {
         // Cross-origin POSTs may omit SameSite cookies. Never let such a request clear
@@ -1087,7 +1098,7 @@ async fn end_session_response(
             Ok(uid) => uid,
             Err(_) => return OAuthError::ServerError.into_response(),
         };
-        let matching_hint = match hint.as_ref() {
+        let matching_hint = match hint {
             Some(hint)
                 if hint.sub == session.sub
                     && hint.auth_time == session.auth_time.unwrap_or(session.iat) =>

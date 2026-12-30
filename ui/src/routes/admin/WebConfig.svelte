@@ -53,6 +53,7 @@ ${host} {
       `userinfo_endpoint = ${origin}/oauth/userinfo`,
       `end_session_endpoint = ${origin}/oauth/end_session`,
       `client_id = ${app.oidc_client_id ?? ''}`,
+      `id_token_signed_response_alg = ${app.oidc_es256 ? 'ES256' : 'EdDSA'}`,
     ];
     if (app.oidc_redirect_uris.length) {
       lines.push(`redirect_uris = ${app.oidc_redirect_uris.join(', ')}`);
@@ -102,7 +103,7 @@ ${host} {
     </p>
     <pre class="snippet au-code-sm"><code>{config}</code></pre>
     <p class="au-micro au-fg-4">
-      Use the authorization code flow with PKCE (S256). Verify EdDSA signatures with the keys at
+      Use the authorization code flow with PKCE (S256). Verify {app.oidc_es256 ? 'ES256' : 'EdDSA'} ID token signatures with the keys at
       <span class="au-mono">/.well-known/jwks.json</span>.
     </p>
   {:else}

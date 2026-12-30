@@ -72,6 +72,7 @@ async fn fixture() -> Fixture {
         oidc_token_rate_limiter: limiter(),
         signing_key: key.clone(),
         signing_kid: "test".into(),
+        oidc_es256_key: Arc::new(authere_server::oidc::es256::Es256Key::generate().unwrap()),
         origin: "https://auth.example.com".into(),
         shutdown: Arc::new(tokio::sync::Notify::new()),
     };
@@ -108,6 +109,7 @@ fn application(
         oidc_redirect_uris: None,
         oidc_post_logout_redirect_uris: None,
         oidc_confidential: None,
+        oidc_es256: None,
     })
 }
 

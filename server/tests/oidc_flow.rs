@@ -87,6 +87,7 @@ async fn setup() -> Fixture {
         oidc_redirect_uris: Some(vec!["https://rp.example.com/cb".into()]),
         oidc_post_logout_redirect_uris: Some(vec!["https://rp.example.com/logged-out".into()]),
         oidc_confidential: Some(true),
+        oidc_es256: None,
     });
     let app_id = app.id;
     let client_id = app.oidc_client_id.clone().unwrap();
@@ -105,6 +106,7 @@ async fn setup() -> Fixture {
         oidc_redirect_uris: Some(vec!["https://spa.example.com/cb".into()]),
         oidc_post_logout_redirect_uris: None,
         oidc_confidential: Some(false),
+        oidc_es256: None,
     });
     assert!(pub_secret.is_none());
     let public_app_id = pub_app.id;
@@ -125,6 +127,7 @@ async fn setup() -> Fixture {
         oidc_redirect_uris: Some(vec!["https://gated.example.com/cb".into()]),
         oidc_post_logout_redirect_uris: None,
         oidc_confidential: Some(true),
+        oidc_es256: None,
     });
     let gated_app_id = gated.id;
     let gated_client_id = gated.oidc_client_id.clone().unwrap();
@@ -150,6 +153,7 @@ async fn setup() -> Fixture {
         }),
         signing_key: signing_key.clone(),
         signing_kid: "test-kid".to_string(),
+        oidc_es256_key: Arc::new(authere_server::oidc::es256::Es256Key::generate().unwrap()),
         origin: origin.clone(),
         shutdown: Arc::new(tokio::sync::Notify::new()),
     };
@@ -310,12 +314,9 @@ async fn discovery_document_has_required_fields() {
             .iter()
             .any(|v| v == "code")
     );
-    assert!(
-        doc["id_token_signing_alg_values_supported"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|v| v == "EdDSA")
+    assert_eq!(
+        doc["id_token_signing_alg_values_supported"],
+        serde_json::json!(["EdDSA", "ES256"])
     );
     assert!(
         doc["code_challenge_methods_supported"]
@@ -333,9 +334,7 @@ async fn discovery_document_has_required_fields() {
     );
 }
 
-#[tokio::test]
-async fn jwks_exposes_single_ed25519_key() {
-    let fx = setup().await;
+async fn public_keys(fx: &Fixture) -> Vec<serde_json::Value> {
     let resp = fx
         .router
         .clone()
@@ -349,9 +348,22 @@ async fn jwks_exposes_single_ed25519_key() {
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
     let body = body_json(resp).await;
-    let keys = body["keys"].as_array().unwrap();
-    assert_eq!(keys.len(), 1);
-    let k = &keys[0];
+    body["keys"].as_array().unwrap().clone()
+}
+
+#[tokio::test]
+async fn jwks_exposes_distinct_public_keys_for_both_algorithms() {
+    let fx = setup().await;
+    let keys = public_keys(&fx).await;
+    assert_eq!(keys.len(), 2);
+    assert!(keys.iter().all(|key| key.get("d").is_none()));
+    let ec = keys.iter().find(|k| k["alg"] == "ES256").unwrap();
+    assert_eq!(ec["kty"], "EC");
+    assert_eq!(ec["crv"], "P-256");
+    assert_eq!(ec["use"], "sig");
+    assert!(!ec["kid"].as_str().unwrap().is_empty());
+    let k = keys.iter().find(|k| k["alg"] == "EdDSA").unwrap();
+    assert_ne!(k["kid"], ec["kid"]);
     assert_eq!(k["kty"], "OKP");
     assert_eq!(k["crv"], "Ed25519");
     assert_eq!(k["alg"], "EdDSA");
@@ -877,6 +889,71 @@ async fn token_exchange_happy_path() {
     assert_eq!(payload["preferred_username"], "alice");
     assert_eq!(payload["email"], "alice@example.com");
     let _ = fx.app_id;
+}
+
+#[tokio::test]
+async fn es256_client_uses_published_key_and_stable_subject_without_changing_access_tokens() {
+    use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header, jwk::Jwk};
+
+    let fx = setup().await;
+    let original = token_pair(&fx).await;
+    sqlx::query("UPDATE applications SET oidc_es256 = 1 WHERE id = ?")
+        .bind(fx.app_id)
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    let tokens = token_pair(&fx).await;
+    let id = tokens["id_token"].as_str().unwrap();
+    let header = decode_header(id).unwrap();
+    assert_eq!(header.alg, Algorithm::ES256);
+    let kid = header.kid.unwrap();
+    let key: Jwk = serde_json::from_value(
+        public_keys(&fx)
+            .await
+            .into_iter()
+            .find(|k| k["kid"] == kid)
+            .unwrap(),
+    )
+    .unwrap();
+    let mut validation = Validation::new(Algorithm::ES256);
+    validation.set_issuer(&[&fx.origin]);
+    validation.set_audience(&[&fx.client_id]);
+    let claims =
+        decode::<serde_json::Value>(id, &DecodingKey::from_jwk(&key).unwrap(), &validation)
+            .unwrap()
+            .claims;
+    assert_eq!(claims["sub"], fx.alice_id.to_string());
+    assert_eq!(claims["preferred_username"], "alice");
+    assert_eq!(claims["nonce"], "nonce-x");
+    let access = tokens["access_token"].as_str().unwrap();
+    assert_eq!(decode_header(access).unwrap().alg, Algorithm::EdDSA);
+    assert_eq!(
+        body_json(userinfo_request(&fx, access).await).await["sub"],
+        claims["sub"]
+    );
+    assert_eq!(
+        userinfo_request(&fx, id).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+
+    // A correctly signed token from the old algorithm must not authorize logout.
+    for (pair, status) in [
+        (&original, StatusCode::BAD_REQUEST),
+        (&tokens, StatusCode::FOUND),
+    ] {
+        let url = format!(
+            "/oauth/end_session?id_token_hint={}&post_logout_redirect_uri={}",
+            pair["id_token"].as_str().unwrap(),
+            urlencoding::encode("https://rp.example.com/logged-out"),
+        );
+        let resp = fx
+            .router
+            .clone()
+            .oneshot(get_with_cookie(&url, Some(&fx.session_cookie)))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), status);
+    }
 }
 
 #[tokio::test]

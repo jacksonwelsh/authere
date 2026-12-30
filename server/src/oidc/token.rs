@@ -4,13 +4,17 @@
 
 use ed25519_dalek::SigningKey;
 use ed25519_dalek::pkcs8::EncodePrivateKey;
-use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation, decode, encode};
+use jsonwebtoken::{
+    Algorithm, DecodingKey, EncodingKey, Header, TokenData, Validation, decode, decode_header,
+    encode,
+};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::application::Application;
 use crate::errors::AppError;
+use crate::oidc::es256::Es256Key;
 use crate::user::User;
 
 /// OIDC access token lifetime (1 hour). Shorter-lived than internal access tokens because RPs
@@ -173,6 +177,34 @@ pub fn encode_id_token(
         .map_err(|e| AppError::InternalError(format!("Failed to encode id_token: {e}")))
 }
 
+/// Verify an RP-initiated logout hint with a known issuer key. The caller must
+/// bind the verified audience and algorithm to an enabled client before logout.
+pub(crate) fn verify_id_token_hint(
+    hint: &str,
+    issuer: &str,
+    signing_key: &SigningKey,
+    kid: &str,
+    es256: &Es256Key,
+) -> Result<TokenData<IdTokenClaims>, AppError> {
+    let header = decode_header(hint).map_err(|_| AppError::AuthenticationRequired)?;
+    let key = match (header.alg, header.kid.as_deref()) {
+        (Algorithm::EdDSA, Some(id)) if id == kid => {
+            DecodingKey::from_ed_der(&signing_key.verifying_key().to_bytes())
+        }
+        (Algorithm::ES256, Some(id)) if id == es256.kid.to_string() => {
+            DecodingKey::from_ec_der(&es256.public)
+        }
+        _ => return Err(AppError::AuthenticationRequired),
+    };
+    let mut validation = Validation::new(header.alg);
+    validation.set_required_spec_claims(&["sub", "iss", "aud", "iat", "exp"]);
+    validation.set_issuer(&[issuer]);
+    // Logout may follow ID token expiry, and the RP may omit client_id.
+    validation.validate_exp = false;
+    validation.validate_aud = false;
+    decode::<IdTokenClaims>(hint, &key, &validation).map_err(|_| AppError::AuthenticationRequired)
+}
+
 /// Generate an OIDC access token suitable for `/oauth/userinfo`.
 pub fn generate_oidc_access_token(
     issuer: &str,
@@ -268,6 +300,7 @@ pub fn mint_token_pair(
     auth_time: i64,
     signing_key: &SigningKey,
     kid: &str,
+    es256: &Es256Key,
     session_version: Option<i64>,
     session_exp: Option<i64>,
 ) -> Result<TokenResponse, AppError> {
@@ -281,7 +314,14 @@ pub fn mint_token_pair(
     );
     id_claims.session_version = session_version;
     id_claims.exp = id_claims.exp.min(session_exp.unwrap_or(i64::MAX));
-    let id_token = encode_id_token(&id_claims, signing_key, kid)?;
+    let id_token = if app.oidc_es256 {
+        let mut header = Header::new(Algorithm::ES256);
+        header.kid = Some(es256.kid.to_string());
+        encode(&header, &id_claims, &es256.signing)
+            .map_err(|e| AppError::InternalError(format!("Failed to encode id_token: {e}")))?
+    } else {
+        encode_id_token(&id_claims, signing_key, kid)?
+    };
     let access_token = generate_oidc_access_token(
         issuer,
         user.id,
@@ -418,6 +458,19 @@ mod tests {
         let header = jsonwebtoken::decode_header(&jwt).unwrap();
         assert_eq!(header.kid.as_deref(), Some("kid-abc"));
         assert_eq!(header.alg, Algorithm::EdDSA);
+    }
+
+    #[test]
+    fn logout_hint_requires_the_signing_algorithms_own_key_id() {
+        let claims = build_id_token_claims("iss", "cli", &test_user(), &[], &[], None, 0, 0);
+        let ed = key();
+        let ec = Es256Key::generate().unwrap();
+        let ed_hint = encode_id_token(&claims, &ed, &ec.kid.to_string()).unwrap();
+        assert!(verify_id_token_hint(&ed_hint, "iss", &ed, "ed", &ec).is_err());
+        let mut header = Header::new(Algorithm::ES256);
+        header.kid = Some("ed".into());
+        let ec_hint = encode(&header, &claims, &ec.signing).unwrap();
+        assert!(verify_id_token_hint(&ec_hint, "iss", &ed, "ed", &ec).is_err());
     }
 
     #[test]

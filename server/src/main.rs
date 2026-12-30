@@ -88,6 +88,8 @@ async fn run() -> Result<bool, AppError> {
     info!("signing key loaded and cached");
     let signing_kid = authere_server::oidc::jwks::load_signing_kid(&mut conn).await?;
     info!(kid = %signing_kid, "oidc signing kid loaded");
+    let oidc_es256_key =
+        Arc::new(authere_server::oidc::es256::Es256Key::load_or_create(&mut conn).await?);
     drop(conn);
 
     // Handle CLI commands
@@ -204,6 +206,7 @@ async fn run() -> Result<bool, AppError> {
         oidc_token_rate_limiter,
         signing_key,
         signing_kid,
+        oidc_es256_key,
         origin,
         shutdown,
     };

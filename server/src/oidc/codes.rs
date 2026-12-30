@@ -238,6 +238,7 @@ mod tests {
             oidc_redirect_uris: Some(vec!["https://app.example.com/cb".into()]),
             oidc_post_logout_redirect_uris: None,
             oidc_confidential: Some(true),
+            oidc_es256: None,
         };
         let (app, _) = Application::new_oidc(input);
         app.save(conn).await.unwrap();

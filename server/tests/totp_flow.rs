@@ -82,6 +82,7 @@ async fn setup() -> Fixture {
         oidc_token_rate_limiter: RateLimiter::new(RateLimitConfig::default()),
         signing_key,
         signing_kid: "test-kid".to_string(),
+        oidc_es256_key: Arc::new(authere_server::oidc::es256::Es256Key::generate().unwrap()),
         origin: "http://localhost:3000".into(),
         shutdown: Arc::new(tokio::sync::Notify::new()),
     };

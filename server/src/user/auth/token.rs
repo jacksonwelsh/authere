@@ -80,7 +80,7 @@ pub struct RefreshTokenRecord {
 // ============================================================================
 
 /// Returns the 32-byte key-encryption key from AUTHERE_KEY_SECRET (hex-encoded).
-fn get_kek() -> Result<[u8; 32], AppError> {
+pub(crate) fn get_kek() -> Result<[u8; 32], AppError> {
     let secret = std::env::var("AUTHERE_KEY_SECRET").map_err(|_| {
         AppError::InternalError(
             "AUTHERE_KEY_SECRET environment variable is required (32 random bytes, hex-encoded)"
@@ -99,33 +99,30 @@ fn get_kek() -> Result<[u8; 32], AppError> {
     })
 }
 
-fn encrypt_private_key(
-    key_bytes: &[u8; 32],
+pub(crate) fn encrypt_private_key(
+    key_bytes: &[u8],
     kek: &[u8; 32],
 ) -> Result<(Vec<u8>, [u8; 12]), AppError> {
     let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(kek));
     let mut nonce_bytes = [0u8; 12];
     OsRng.fill_bytes(&mut nonce_bytes);
     let ciphertext = cipher
-        .encrypt(Nonce::from_slice(&nonce_bytes), key_bytes.as_slice())
+        .encrypt(Nonce::from_slice(&nonce_bytes), key_bytes)
         .map_err(|e| AppError::InternalError(format!("Key encryption failed: {e}")))?;
     Ok((ciphertext, nonce_bytes))
 }
 
-fn decrypt_private_key(
+pub(crate) fn decrypt_private_key(
     ciphertext: &[u8],
     nonce: &[u8; 12],
     kek: &[u8; 32],
-) -> Result<[u8; 32], AppError> {
+) -> Result<Vec<u8>, AppError> {
     let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(kek));
-    let plaintext = cipher
+    cipher
         .decrypt(Nonce::from_slice(nonce), ciphertext)
         .map_err(|_| {
             AppError::InternalError("Key decryption failed — check AUTHERE_KEY_SECRET".to_string())
-        })?;
-    plaintext
-        .try_into()
-        .map_err(|_| AppError::InternalError("Decrypted key has invalid length".to_string()))
+        })
 }
 
 // ============================================================================
@@ -206,7 +203,9 @@ pub async fn load_signing_key(conn: &mut SqliteConnection) -> Result<SigningKey,
             let nonce: [u8; 12] = nonce_bytes
                 .try_into()
                 .map_err(|_| AppError::InternalError("Invalid nonce length".to_string()))?;
-            let private_key = decrypt_private_key(&row.private_key, &nonce, &kek)?;
+            let private_key: [u8; 32] = decrypt_private_key(&row.private_key, &nonce, &kek)?
+                .try_into()
+                .map_err(|_| AppError::InternalError("Decrypted key has invalid length".into()))?;
             Ok(SigningKey::from_bytes(&private_key))
         }
     }
@@ -796,7 +795,7 @@ mod tests {
         let (ciphertext, nonce) = encrypt_private_key(&key_bytes, &kek).unwrap();
         let decrypted = decrypt_private_key(&ciphertext, &nonce, &kek).unwrap();
 
-        assert_eq!(key_bytes, decrypted);
+        assert_eq!(key_bytes, decrypted.as_slice());
     }
 
     #[test]

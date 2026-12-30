@@ -6,7 +6,7 @@ Authere is a small Rust auth service intended to replace [Authentik](https://goa
 
 - **Forward auth** for Caddy, with redirect-to-login and per-app role requirements
 - **OIDC provider** with discovery, JWKS, authorization code + PKCE, and end-session
-- **LDAP** with enough surface area to authenticate Jellyfin against
+- **Jellyfin** browser sign-in over OIDC and LDAP for native clients
 - **TOTP** as a second factor
 - **Passkeys** for passwordless, phishing-resistant sign-in that satisfies MFA
 - **SSH authorization** with self-service keys, per-server tokens, account mappings and roles
@@ -307,6 +307,50 @@ simple bind and belongs on a private network or inside a TLS tunnel.
 OIDC supports authorization code flow with S256 PKCE. `prompt=none` returns
 `login_required` when no session exists. `max_age`, `prompt=login`, and `prompt=consent`
 are rejected until their reauthentication/consent flows are implemented.
+
+### Jellyfin
+
+Tested with Jellyfin 12.4, LDAP-Auth 24 and
+[Single Sign-On 0.1.0.8](https://github.com/lolerskatez/jellyfin-plugin-sso/releases/tag/v0.1.0.8).
+Keep Jellyfin's API accessible to native clients. Leave LDAP-Auth enabled with
+`uid` as the username, password login visible, and SSO-only mode off. Infuse
+can keep its Jellyfin session or sign in with the Authere username and an
+Authere app password. Keep a local recovery administrator.
+
+1. Create a confidential OIDC application in Authere. Select **ES256 (P-256)**
+   for its ID tokens. Other applications default to EdDSA. Register the exact
+   callback `https://media.example.org/sso/callback/authere` and post-logout
+   URL `https://media.example.org/web/index.html`, replacing the origin with
+   the public Jellyfin origin.
+2. Add a disabled provider named `authere` in Single Sign-On. Use the Authere
+   origin as authority and issuer, the generated client ID and secret,
+   `client_secret_post`, S256 PKCE, query response mode, `openid profile`
+   and `preferred_username`. Use the public Jellyfin origin as the base URL.
+   Disable automatic provisioning, role sync, admin provisioning and detailed
+   error logging. Test discovery and check the callback URL before enabling it.
+3. Match usernames once, checking aliases and resolving duplicates first.
+   Prelink each Authere user UUID (the ID token's `sub`) to the retained
+   Jellyfin user UUID. The importer trusts the supplied pairs, including
+   aliases. Omit unconfirmed profiles. Supply a private JSON document on stdin
+   containing a Jellyfin admin API key and the confirmed matches.
+
+   ```json
+   {"api_key":"REPLACE_ME","matches":[{"subject":"11111111-1111-4111-8111-111111111111","username":"example","user_id":"22222222-2222-4222-8222-222222222222"}]}
+   ```
+
+   ```sh
+   python3 deploy/jellyfin_links.py --server http://127.0.0.1:8096 \
+     --issuer https://auth.example.org < /run/private/jellyfin-links.json
+   ```
+
+   Review the dry run, then repeat with `--apply`. The plugin writes one
+   link per request. If interrupted, check a new dry run and resume missing
+   links. Keep the key and account list out of source control and logs.
+4. Verify the dry run has zero pending links, then enable the provider.
+   Check that browser sign-in and an existing device return the same Jellyfin
+   user ID. Repeat the import for new LDAP users. Browser SSO logout can also
+   sign the user out of Authere across devices. Jellyfin manages its own
+   native client sessions.
 
 ### Dependency checks
 
