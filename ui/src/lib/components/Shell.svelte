@@ -1,6 +1,7 @@
 <script lang="ts">
   import mark from '../../assets/authere.svg';
   import Icon from './Icon.svelte';
+  import { prefetchLinks } from '../console-prefetch';
   import { logout } from '../api';
   import { adminNav, userNav, type ConsolePage } from '../navigation';
   import { toasts } from '../toast.svelte';
@@ -81,7 +82,7 @@
   </ul>
 {/snippet}
 
-<div class="shell">
+<div class="shell" use:prefetchLinks={() => isAdmin}>
   <!-- Mobile top bar (hidden on desktop) -->
   <header class="topbar" inert={drawerOpen}>
     <button

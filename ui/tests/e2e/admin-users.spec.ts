@@ -57,10 +57,20 @@ test.describe('admin users', () => {
     await row.getByText(user.email).click();
     const drawer = adminPage.getByRole('dialog');
     await expect(drawer.getByRole('region', { name: 'Recent activity' })).toContainText(/admin create user/i);
-    await drawer.getByRole('link', { name: 'View audit log' }).click();
+    const auditLink = drawer.getByRole('link', { name: 'View audit log' });
+    const pages: URL[] = [];
+    adminPage.on('request', request => {
+      const url = new URL(request.url());
+      if (url.pathname === '/api/audit') pages.push(url);
+    });
+    await auditLink.hover();
+    await expect.poll(() => pages.length).toBe(1);
+    expect(pages[0].searchParams.get('user_id')).toBe(user.id);
+    await auditLink.click();
     await expect(adminPage).toHaveURL(`${appURL}/admin/audit?user_id=${user.id}`);
     await expect(adminPage.getByLabel('User ID')).toHaveValue(user.id);
     await expect(adminPage.locator('tbody tr').first()).toContainText(user.username);
+    expect(pages).toHaveLength(1);
     await adminPage.reload();
     await expect(adminPage.getByLabel('User ID')).toHaveValue(user.id);
     await adminPage.getByRole('button', { name: 'Clear' }).click();

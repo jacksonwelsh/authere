@@ -5,9 +5,11 @@ test.describe('shell navigation', () => {
   test('loads the root session once and keeps the shell through history navigation', async ({ adminPage, appURL }) => {
     let documents = 0;
     let profiles = 0;
+    let roleReads = 0;
     adminPage.on('request', request => {
       if (request.resourceType() === 'document') documents++;
       if (request.url() === `${appURL}/api/me`) profiles++;
+      if (request.url() === `${appURL}/api/roles`) roleReads++;
     });
 
     await adminPage.goto(`${appURL}/`);
@@ -17,8 +19,15 @@ test.describe('shell navigation', () => {
     const roles = nav.getByRole('link', { name: 'Roles' });
     await expect(users).toHaveAttribute('aria-current', 'page');
     const shell = await nav.elementHandle();
-    await roles.click();
+    await users.focus();
+    await adminPage.keyboard.press('Tab');
+    await expect(roles).toBeFocused();
+    await expect.poll(() => roleReads).toBe(1);
+    await expect(users).toHaveAttribute('aria-current', 'page');
+    await roles.press('Enter');
     await expect(adminPage.getByRole('heading', { name: 'Roles', exact: true })).toBeVisible();
+    await expect(adminPage.getByRole('region', { name: 'Roles' })).toBeVisible();
+    expect(roleReads).toBe(1);
     await expect(adminPage.getByRole('main')).toBeFocused();
     await adminPage.goBack();
     await expect(users).toHaveAttribute('aria-current', 'page');
@@ -29,11 +38,67 @@ test.describe('shell navigation', () => {
     expect(profiles).toBe(1);
   });
 
-  test('a protected route still checks an expired session', async ({ adminPage, appURL }) => {
+  test('hover starts both application reads and navigation reuses pending and completed data', async ({
+    adminPage: page, appURL,
+  }) => {
+    const reads: string[] = [];
+    page.on('request', request => {
+      const path = new URL(request.url()).pathname;
+      if (path === '/api/applications' || path === '/api/roles') reads.push(path);
+    });
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    await page.route('**/api/applications', async route => {
+      await pending;
+      await route.continue();
+    });
+    await page.goto(`${appURL}/admin`);
+    const apps = page.getByRole('link', { name: 'Applications' });
+    try {
+      const [roles] = await Promise.all([
+        page.waitForResponse('**/api/roles'),
+        page.waitForRequest('**/api/applications'),
+        apps.hover(),
+      ]);
+      await roles.finished();
+      await expect(page).toHaveURL(`${appURL}/admin`);
+      await apps.click();
+      await expect(apps).toHaveAttribute('aria-current', 'page');
+    } finally {
+      release();
+    }
+    await expect(page.getByRole('region', { name: 'Applications' })).toBeVisible();
+    expect(reads.sort()).toEqual(['/api/applications', '/api/roles']);
+  });
+
+  test('a 401 on hover stays silent and the real navigation retries', async ({ adminPage: page, appURL }) => {
+    await page.goto(`${appURL}/admin`);
+    const authRequests: string[] = [];
+    page.on('request', request => {
+      if (request.url().startsWith(`${appURL}/api/auth/`)) authRequests.push(request.url());
+    });
+    await page.route('**/api/roles', route => route.fulfill({ status: 401 }), { times: 1 });
+    const roles = page.getByRole('link', { name: 'Roles' });
+    const [failure] = await Promise.all([page.waitForResponse('**/api/roles'), roles.hover()]);
+    await failure.finished();
+    expect(failure.status()).toBe(401);
+    await expect(page).toHaveURL(`${appURL}/admin`);
+    await expect(page.getByRole('status')).toHaveCount(0);
+    await roles.click();
+    await expect(page.getByRole('cell', { name: 'admin', exact: true })).toBeVisible();
+    expect(authRequests).toEqual([]);
+  });
+
+  test('leaving the page drops prefetched data before a session change', async ({ adminPage, appURL }) => {
     await adminPage.goto(`${appURL}/admin`);
     await expect(adminPage.locator('tbody tr').first()).toBeVisible();
+    const roles = adminPage.getByRole('link', { name: 'Roles' });
+    const [response] = await Promise.all([adminPage.waitForResponse('**/api/roles'), roles.hover()]);
+    await response.finished();
+    expect(response.ok()).toBe(true);
+    await adminPage.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
     await adminPage.context().clearCookies();
-    await adminPage.getByRole('link', { name: 'Roles' }).click();
+    await roles.click();
     await expect(adminPage).toHaveURL(`${appURL}/login?redirect_uri=%2Fadmin%2Froles`);
   });
 

@@ -1,3 +1,5 @@
+import { duringWrite, prefetchable } from './prefetch';
+
 // Typed API client — all calls go to the same origin (cookies handle auth)
 
 export interface User {
@@ -94,10 +96,10 @@ let refreshing: Promise<boolean> | null = null;
 
 async function tryRefresh(): Promise<boolean> {
   if (refreshing) return refreshing;
-  refreshing = fetch('/api/auth/browser-refresh', {
+  refreshing = duringWrite(() => fetch('/api/auth/browser-refresh', {
     method: 'POST',
     credentials: 'same-origin',
-  }).then(r => r.ok).catch(() => false).finally(() => { refreshing = null; });
+  })).then(r => r.ok).catch(() => false).finally(() => { refreshing = null; });
   return refreshing;
 }
 
@@ -134,10 +136,23 @@ async function requestResponse(path: string, init?: RequestInit, retry = true): 
   return res;
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await requestResponse(path, init);
+async function json<T>(res: Response): Promise<T> {
   const text = await res.text();
   return text ? JSON.parse(text) : undefined as T;
+}
+
+function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const send = () => requestResponse(path, init).then(json<T>);
+  return init?.method && init.method !== 'GET' ? duringWrite(send) : send();
+}
+
+// Only these explicit GETs can be prepared. Hover must never refresh a session
+// or navigate away from what the user is doing, even on a 401.
+function read<T>(path: string, decode: (res: Response) => Promise<T> = json<T>) {
+  return prefetchable(path, async signal => {
+    const init: RequestInit | undefined = signal ? { signal, priority: 'low', cache: 'no-store' } : undefined;
+    return decode(await requestResponse(path, init, !signal));
+  });
 }
 
 // Auth
@@ -150,10 +165,10 @@ export const login = (username: string, password: string, totp_code?: string) =>
 export const logout = () =>
   request<void>('/api/auth/browser-logout', { method: 'POST' });
 
-export const getMe = () => request<Me>('/api/me');
+export const getMe = read<Me>('/api/me');
 
 // Users
-export const getUsers = () => request<User[]>('/api/user');
+export const getUsers = read<User[]>('/api/user');
 export const getUser = (id: string) => request<User>(`/api/user/${id}`);
 export const updateUser = (id: string, data: { name?: string; email?: string | null; username?: string }) =>
   request<User>(`/api/user/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
@@ -192,14 +207,14 @@ export const removeRole = (userId: string, roleId: string) =>
   request<void>(`/api/users/${userId}/roles/${roleId}`, { method: 'DELETE' });
 
 // Roles
-export const getRoles = () => request<Role[]>('/api/roles');
+export const getRoles = read<Role[]>('/api/roles');
 export const createRole = (data: { name: string; description?: string }) =>
   request<Role>('/api/roles', { method: 'POST', body: JSON.stringify(data) });
 export const deleteRole = (id: string) =>
   request<void>(`/api/roles/${id}`, { method: 'DELETE' });
 
 // Applications
-export const getApplications = () => request<Application[]>('/api/applications');
+export const getApplications = read<Application[]>('/api/applications');
 export const getApplication = (id: string) => request<Application>(`/api/applications/${id}`);
 export const createApplication = (data: Partial<Application> & { oidc_confidential?: boolean }) =>
   request<CreateApplicationResponse>('/api/applications', {
@@ -259,13 +274,12 @@ export function buildAuditQueryString(params: AuditLogQuery): URLSearchParams {
   return qs;
 }
 
-export const getAuditLog = (params: AuditLogQuery = {}) => {
-  const qs = buildAuditQueryString(params);
-  return request<AuditLogResponse>(`/api/audit?${qs}`);
-};
+export const AUDIT_PAGE_SIZE = 50;
+export const auditRead = (params: AuditLogQuery) =>
+  read<AuditLogResponse>(`/api/audit?${buildAuditQueryString(params)}`);
+export const getAuditLog = (params: AuditLogQuery = {}) => auditRead(params)();
 
-export const getAuditEventTypes = () =>
-  request<string[]>('/api/audit/event-types');
+export const getAuditEventTypes = read<string[]>('/api/audit/event-types');
 
 /**
  * Trigger a browser download of the audit log export. Uses a hidden link
@@ -351,7 +365,7 @@ export interface SettingsInput {
   ldap?: LdapSettingsInput;
 }
 
-export const getSettings = () => request<Settings>('/api/settings');
+export const getSettings = read<Settings>('/api/settings');
 export const updateSettings = (data: SettingsInput) =>
   request<Settings>('/api/settings', { method: 'PATCH', body: JSON.stringify(data) });
 export const regenerateLdapBindPassword = () =>
@@ -371,15 +385,16 @@ export interface CreateAppPasswordResponse {
   password: string;
 }
 
-export async function listMyAppPasswords(): Promise<{ items: AppPassword[]; mode: LdapPasswordMode | null }> {
-  const response = await requestResponse('/api/me/app-passwords');
-  // The endpoint preserves its array body for older clients, even when the list is empty.
-  const mode = response.headers.get('x-authere-ldap-password-mode');
-  return {
-    items: await response.json(),
-    mode: mode === 'primary_and_app' || mode === 'app_only' || mode === 'primary_only' ? mode : null,
-  };
-}
+export const listMyAppPasswords = read<{ items: AppPassword[]; mode: LdapPasswordMode | null }>(
+  '/api/me/app-passwords', async response => {
+    // The endpoint preserves its array body for older clients, even when the list is empty.
+    const mode = response.headers.get('x-authere-ldap-password-mode');
+    return {
+      items: await response.json(),
+      mode: mode === 'primary_and_app' || mode === 'app_only' || mode === 'primary_only' ? mode : null,
+    };
+  }
+);
 
 export const createMyAppPassword = (name: string) =>
   request<CreateAppPasswordResponse>('/api/me/app-passwords', {
@@ -409,7 +424,7 @@ export interface TotpActivateResponse {
   recovery_codes: string[];
 }
 
-export const getMyTotpStatus = () => request<TotpStatus>('/api/me/totp');
+export const getMyTotpStatus = read<TotpStatus>('/api/me/totp');
 export const enrollMyTotp = () =>
   request<TotpEnrollResponse>('/api/me/totp/enroll', { method: 'POST' });
 export const activateMyTotp = (code: string) =>
@@ -438,7 +453,7 @@ export interface Invitation {
   status: 'active' | 'exhausted' | 'expired';
 }
 
-export const getInvitations = () => request<Invitation[]>('/api/invitations');
+export const getInvitations = read<Invitation[]>('/api/invitations');
 export const createInvitation = (data: { label?: string; max_uses?: number; expires_at?: number }) =>
   request<Omit<Invitation, 'created_by_username' | 'status'>>('/api/invitations', {
     method: 'POST', body: JSON.stringify(data),
@@ -459,7 +474,7 @@ export interface Passkey {
   last_used_at: number | null;
 }
 
-export const listMyPasskeys = () => request<Passkey[]>('/api/me/passkeys');
+export const listMyPasskeys = read<Passkey[]>('/api/me/passkeys');
 export const deleteMyPasskey = (id: string) =>
   request<void>(`/api/me/passkeys/${id}`, { method: 'DELETE' });
 
@@ -471,7 +486,7 @@ export interface SshKey {
   created_at: number;
 }
 
-export const listMySshKeys = () => request<SshKey[]>('/api/me/ssh-keys');
+export const listMySshKeys = read<SshKey[]>('/api/me/ssh-keys');
 export const addMySshKey = (name: string, public_key: string) =>
   request<SshKey>('/api/me/ssh-keys', { method: 'POST', body: JSON.stringify({ name, public_key }) });
 export const deleteMySshKey = (id: string) =>

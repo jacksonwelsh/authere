@@ -23,13 +23,20 @@ export function consolePage(path: string): ConsolePage | undefined {
 
 // Only plain, same-tab links to known console routes opt in. Auth flows, downloads,
 // external links, fragment jumps and browser shortcuts keep native behavior.
-export function consoleLink(event: MouseEvent): URL | undefined {
-  if (event.defaultPrevented || event.button !== 0 ||
-      event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-  const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
+export function consoleAnchor(target: EventTarget | null): HTMLAnchorElement | undefined {
+  const link = target instanceof Element ? target.closest('a[href]') : null;
   if (!(link instanceof HTMLAnchorElement) || link.hasAttribute('download') ||
       (link.target && link.target !== '_self')) return;
-  if (link.origin === location.origin && !link.hash && consolePage(link.pathname)) {
-    return new URL(link.href);
-  }
+  if (link.origin === location.origin && !link.hash && consolePage(link.pathname)) return link;
+}
+
+export function plainClick(event: MouseEvent): boolean {
+  return !event.defaultPrevented && event.button === 0 &&
+    !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey;
+}
+
+export function consoleLink(event: MouseEvent): URL | undefined {
+  if (!plainClick(event)) return;
+  const link = consoleAnchor(event.target);
+  if (link) return new URL(link.href);
 }

@@ -5,6 +5,7 @@ import {
   type PublicKeyCredentialCreationOptionsJSON,
   type PublicKeyCredentialRequestOptionsJSON,
 } from '@simplewebauthn/browser';
+import { duringWrite } from './prefetch';
 import { ApiError, type Passkey } from './api';
 
 export function supportsPasskeys(): boolean {
@@ -16,12 +17,12 @@ export function supportsPasskeys(): boolean {
 async function ceremonyRequest<T>(path: string, body?: unknown): Promise<T> {
   // A direct fetch from the click handler preserves Safari's user gesture.
   // Never retry a verification request or interpose a session refresh here.
-  const response = await fetch(path, {
+  const response = await duringWrite(() => fetch(path, {
     method: 'POST',
     credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
-  });
+  }));
   if (!response.ok) throw new ApiError(response.status, await response.text());
   return response.json();
 }

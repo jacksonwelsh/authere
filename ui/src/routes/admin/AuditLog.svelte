@@ -2,6 +2,7 @@
   import Icon from '../../lib/components/Icon.svelte';
   import { onMount } from 'svelte';
   import {
+    AUDIT_PAGE_SIZE as PAGE_SIZE,
     downloadAuditExport,
     getAuditEventTypes,
     getAuditLog,
@@ -13,8 +14,6 @@
   import CopyId from '../../lib/components/CopyId.svelte';
   import Input from '../../lib/components/Input.svelte';
   import Modal from '../../lib/components/Modal.svelte';
-
-  const PAGE_SIZE = 50;
 
   let entries = $state<AuditEntry[]>([]);
   let total = $state(0);

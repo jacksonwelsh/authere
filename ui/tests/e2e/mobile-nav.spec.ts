@@ -28,4 +28,22 @@ test.describe('mobile navigation', () => {
     await adminPage.getByTestId('drawer-backdrop').click();
     await expect(adminPage.getByTestId('mobile-nav-drawer')).toHaveCount(0);
   });
+
+  test('touch starts the roles read before the drawer link is activated', async ({ adminPage: page, appURL }) => {
+    let reads = 0;
+    page.on('request', request => {
+      if (request.url() === `${appURL}/api/roles`) reads++;
+    });
+    await page.goto(`${appURL}/admin`);
+    await page.getByTestId('mobile-menu-button').tap();
+    const drawer = page.getByTestId('mobile-nav-drawer');
+    const roles = drawer.getByRole('link', { name: 'Roles' });
+    await roles.dispatchEvent('pointerdown', { pointerType: 'touch', isPrimary: true, button: 0 });
+    await expect.poll(() => reads).toBe(1);
+    await expect(page).toHaveURL(`${appURL}/admin`);
+    await roles.tap();
+    await expect(drawer).toHaveCount(0);
+    await expect(page.getByRole('region', { name: 'Roles' })).toBeVisible();
+    expect(reads).toBe(1);
+  });
 });
