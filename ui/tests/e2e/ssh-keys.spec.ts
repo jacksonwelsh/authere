@@ -92,7 +92,9 @@ test('SSH admin maps a local account, applies roles and manages one-time tokens'
   await modal.getByLabel('Name', { exact: true }).fill('Build host');
   await modal.getByLabel('Slug').fill('build-host');
   await modal.getByLabel('Type').selectOption('ssh');
-  await modal.getByText('admin', { exact: true }).click();
+  await modal.getByLabel('Who can sign in').selectOption({ label: 'Require a role' });
+  await modal.getByLabel('Find a role').click();
+  await modal.getByRole('option', { name: 'admin', exact: true }).click();
   await button('Create application').click();
   const tokenField = modal.locator('code').filter({ hasText: /^[a-f0-9]{64}$/ });
   const first = await tokenField.innerText();
@@ -120,8 +122,9 @@ test('SSH admin maps a local account, applies roles and manages one-time tokens'
   await page.reload();
   const row = page.getByRole('row').filter({ hasText: 'Build host' });
   await row.getByRole('button', { name: 'Edit' }).click();
-  await expect(modal.getByLabel('admin', { exact: true })).toBeChecked();
-  await modal.getByText('admin', { exact: true }).click();
+  await button('Remove admin').click();
+  await expect(button('Save changes')).toBeDisabled();
+  await modal.getByLabel('Who can sign in').selectOption({ label: 'Any mapped user' });
   await button('Save changes').click();
   await expect(modal).toHaveCount(0);
   expect((await offer(first, 'Builder')).status()).toBe(403);
@@ -153,8 +156,9 @@ test('SSH admin maps a local account, applies roles and manages one-time tokens'
   const third = await tokenField.innerText();
   expect((await offer(third)).status()).toBe(403);
   await button('Close').last().click();
-  await row.getByRole('button', { name: 'Delete' }).click();
-  await button('Delete application').click();
+  await row.getByRole('button', { name: 'Edit', exact: true }).click();
+  await button('Delete').click();
+  await page.getByRole('dialog', { name: 'Delete application' }).getByRole('button', { name: 'Delete application' }).click();
   await expect(row).toHaveCount(0);
   expect((await offer(third)).status()).toBe(401);
 });

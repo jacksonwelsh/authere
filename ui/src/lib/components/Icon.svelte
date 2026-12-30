@@ -1,5 +1,13 @@
 <script module lang="ts">
-  // Import just the regular-weight SVGs used by Authere.
+  // Filled variants distinguish the current destination in the navigation.
+  import appWindowFill from '@phosphor-icons/core/fill/app-window-fill.svg?raw';
+  import envelopeSimpleFill from '@phosphor-icons/core/fill/envelope-simple-fill.svg?raw';
+  import gearFill from '@phosphor-icons/core/fill/gear-fill.svg?raw';
+  import listMagnifyingGlassFill from '@phosphor-icons/core/fill/list-magnifying-glass-fill.svg?raw';
+  import lockKeyFill from '@phosphor-icons/core/fill/lock-key-fill.svg?raw';
+  import shieldCheckFill from '@phosphor-icons/core/fill/shield-check-fill.svg?raw';
+  import userFill from '@phosphor-icons/core/fill/user-fill.svg?raw';
+  import usersFill from '@phosphor-icons/core/fill/users-fill.svg?raw';
   import appWindow from '@phosphor-icons/core/regular/app-window.svg?raw';
   import arrowClockwise from '@phosphor-icons/core/regular/arrow-clockwise.svg?raw';
   import caretDown from '@phosphor-icons/core/regular/caret-down.svg?raw';
@@ -35,6 +43,14 @@
   import xCircle from '@phosphor-icons/core/regular/x-circle.svg?raw';
 
   const icons = {
+    'app-window-fill': appWindowFill,
+    'envelope-simple-fill': envelopeSimpleFill,
+    'gear-fill': gearFill,
+    'list-magnifying-glass-fill': listMagnifyingGlassFill,
+    'lock-key-fill': lockKeyFill,
+    'shield-check-fill': shieldCheckFill,
+    'user-fill': userFill,
+    'users-fill': usersFill,
     'app-window': appWindow,
     'arrow-clockwise': arrowClockwise,
     'caret-down': caretDown,

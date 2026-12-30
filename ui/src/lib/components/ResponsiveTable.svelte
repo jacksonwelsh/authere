@@ -143,6 +143,23 @@
   .interactive tbody tr:has(:global(button)), .interactive .card:has(:global(button)) { cursor: pointer; }
   .interactive .card:hover { border-color: var(--border-2); }
 
+  .interactive :global(.row-name) {
+    font: inherit;
+    font-weight: 500;
+    color: var(--fg-1);
+    cursor: pointer;
+    background: none;
+    border: none;
+    text-align: left;
+    overflow-wrap: anywhere;
+  }
+  .interactive tr:hover :global(.row-name),
+  .interactive :global(.row-name:is(:focus-visible, .current)) { color: var(--focus-ring); }
+  .interactive tr:has(:global(.row-name.current)) {
+    background: var(--accent-subtle);
+    box-shadow: inset 2px 0 var(--accent);
+  }
+
   .table-wrap {
     container-type: inline-size;
     border: 1px solid var(--border-0);
@@ -161,10 +178,8 @@
     text-align: left;
     background: var(--bg-1);
     color: var(--fg-4);
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 500;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
     border-bottom: 1px solid var(--border-0);
     white-space: nowrap;
   }

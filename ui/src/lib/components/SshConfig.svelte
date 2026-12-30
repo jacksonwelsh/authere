@@ -102,7 +102,7 @@
   }
 </script>
 
-<Modal title={`SSH server · ${app.name}`} width={580} onclose={() => { if (!busy) onclose(); }}>
+<Modal drawer title={`SSH server · ${app.name}`} width={580} onclose={() => { if (!busy) onclose(); }}>
   <div class="content">
     {#if confirm}
       <p class="au-small">

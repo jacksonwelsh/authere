@@ -8,7 +8,7 @@ test.describe('admin roles', () => {
     const createModal = adminPage.getByRole('dialog');
     await createModal.getByLabel('Name').fill('e2e-custom-role');
     await createModal.getByLabel('Description').fill('Made by E2E');
-    await createModal.getByRole('button', { name: /create role/i }).click();
+    await createModal.getByLabel('Description').press('Enter');
 
     const row = adminPage.locator('tr', { hasText: 'e2e-custom-role' });
     await expect(row).toBeVisible();

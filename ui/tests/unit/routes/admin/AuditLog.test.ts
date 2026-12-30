@@ -72,23 +72,31 @@ describe('admin AuditLog', () => {
     expect(screen.getByRole('button', { name: /CSV/ })).toBeDisabled();
   });
 
-  it('renders one row per entry with correct event badge variants', async () => {
+  it('highlights failures, denials and rejections without flagging routine admin events', async () => {
     server.use(
       eventTypesHandler(),
       paged([
         mkAuditEntry({ id: 'a', event_type: 'login_success' }),
         mkAuditEntry({ id: 'b', event_type: 'login_failed' }),
         mkAuditEntry({ id: 'c', event_type: 'admin_update_user', username: 'alice' }),
+        mkAuditEntry({ id: 'd', event_type: 'ssh_authorization_denied' }),
+        mkAuditEntry({ id: 'e', event_type: 'ldap_bind_rejected_mfa_required' }),
       ]),
     );
     render(AuditLog);
 
-    await waitFor(() => {
-      const body = tableBody();
-      expect(within(body).getByText('login_success')).toBeInTheDocument();
-      expect(within(body).getByText('login_failed')).toBeInTheDocument();
-      expect(within(body).getByText('admin_update_user')).toBeInTheDocument();
-    });
+    await screen.findByRole('table');
+    const body = within(tableBody());
+    expect(body.getAllByRole('row')).toHaveLength(5);
+    for (const type of ['login_failed', 'ssh_authorization_denied', 'ldap_bind_rejected_mfa_required']) {
+      expect(body.getByText(type)).toHaveClass('au-danger');
+    }
+    for (const type of ['login_success', 'admin_update_user']) {
+      const event = body.getByText(type);
+      expect(event).toHaveClass('au-code-sm');
+      expect(event).not.toHaveClass('au-danger');
+      expect(event).not.toHaveClass('au-warning');
+    }
   });
 
   it('shows the total event count in the header', async () => {
@@ -144,7 +152,7 @@ describe('admin AuditLog', () => {
     });
   });
 
-  it('opens the detail modal when a row with an actor is clicked', async () => {
+  it('opens the detail drawer for an actor and restores focus on Escape', async () => {
     server.use(
       eventTypesHandler(),
       paged([
@@ -159,16 +167,18 @@ describe('admin AuditLog', () => {
     );
     render(AuditLog);
 
-    await waitFor(() => {
-      expect(within(tableBody()).getByText('admin_update_user')).toBeInTheDocument();
-    });
-    await userEvent.click(within(tableBody()).getByText('admin_update_user'));
-    const dialog = await screen.findByRole('dialog');
+    const opener = await screen.findByRole('button', { name: 'View admin_update_user details' });
+    await userEvent.click(opener);
+    const dialog = await screen.findByRole('dialog', { name: 'Event details' });
     expect(within(dialog).getByText('Target user')).toBeInTheDocument();
     expect(within(dialog).getByText('Acting admin')).toBeInTheDocument();
+    expect(within(dialog).getByText('admin_update_user')).toHaveClass('au-code-sm');
+    await userEvent.keyboard('{Escape}');
+    expect(dialog).not.toBeInTheDocument();
+    expect(opener).toHaveFocus();
   });
 
-  it('does NOT open the detail modal for rows without an actor', async () => {
+  it('does not open the detail drawer for rows without an actor', async () => {
     server.use(
       eventTypesHandler(),
       paged([

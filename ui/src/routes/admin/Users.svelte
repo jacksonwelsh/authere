@@ -87,7 +87,7 @@
 <svelte:window onkeydown={handleShortcut} />
 
 <div class="au-page">
-  <PageHeader title="Users" description={failed ? 'Directory unavailable' : loading ? 'Loading directory…' : count}>
+  <PageHeader title="Users" description={failed ? 'Directory unavailable' : loading ? undefined : count}>
     <div class="search">
       <Icon name="magnifying-glass" />
       <input type="search" class="au-input" aria-label="Search users" aria-keyshortcuts="/"
@@ -112,7 +112,7 @@
   {:else}
     <ResponsiveTable
       label="Users"
-      rowButton=".user-name"
+      rowButton=".row-name"
       items={matches}
       getKey={(u) => u.id}
       columns={[
@@ -124,7 +124,7 @@
     >
       {#snippet cell({ item, column })}
         {#if column.key === 'name'}
-          <button class="user-name" class:current={selected?.id === item.id}
+          <button class="row-name" class:current={selected?.id === item.id}
             aria-haspopup="dialog" onclick={() => selected = item}>{item.name}</button>
         {:else if column.key === 'username'}{item.username}
         {:else if column.key === 'email'}{item.email || '—'}
@@ -143,9 +143,8 @@
   <UserDetails user={selected} onupdated={userUpdated} onclose={() => selected = null} />
 {/if}
 
-<!-- Create user modal -->
 {#if showCreate}
-  <Modal title="Add user" onclose={() => showCreate = false}>
+  <Modal drawer title="Add user" onclose={() => showCreate = false}>
     <form class="au-form" id="create-user" onsubmit={(e) => { e.preventDefault(); handleCreate(); }}>
       <Input label="Username" bind:value={newUsername} placeholder="jane" />
       <Input label="Full name" bind:value={newName} placeholder="Jane Smith" />
@@ -198,23 +197,7 @@
     background: none;
     cursor: pointer;
   }
-  .user-name {
-    font: inherit;
-    font-weight: 500;
-    color: var(--fg-1);
-    cursor: pointer;
-    background: none;
-    border: none;
-    text-align: left;
-    overflow-wrap: anywhere;
-  }
-  :global(tr:hover) .user-name, .user-name:focus-visible, .user-name.current, .search button:hover {
-    color: var(--focus-ring);
-  }
-  .au-page :global(tr:has(.user-name.current)) {
-    background: var(--accent-subtle);
-    box-shadow: inset 2px 0 var(--accent);
-  }
+  .search button:hover { color: var(--focus-ring); }
   .user-id {
     display: flex;
     align-items: center;

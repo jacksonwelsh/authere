@@ -32,7 +32,7 @@
 </script>
 
 <div class="au-page au-stack">
-  <PageHeader title="Account" description="Manage your profile" />
+  <PageHeader title="Account" />
 
   <form class="au-panel" onsubmit={(e) => { e.preventDefault(); handleSave(); }}>
     <h2 class="au-h4">Profile</h2>

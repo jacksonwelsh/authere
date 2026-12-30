@@ -65,6 +65,19 @@
     }
   }
 
+  /* Keep the drawer's footer and close control usable during consecutive edits. */
+  :global(body:has(.overlay.drawer)) .toast-stack {
+    right: auto;
+    left: var(--sp-6);
+  }
+  @media (max-width: 959.98px) {
+    :global(body:has(.overlay.drawer)) .toast-stack {
+      inset: var(--sp-2) var(--sp-14) auto auto;
+      max-width: calc(100vw - var(--sp-14) * 2);
+    }
+    .toast { min-width: 0; }
+  }
+
   .dismiss {
     background: none; border: none; color: var(--fg-4);
     cursor: pointer; padding: 2px; display: flex; align-items: center;

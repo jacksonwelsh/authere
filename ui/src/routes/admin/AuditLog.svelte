@@ -10,7 +10,6 @@
   } from '../../lib/api';
   import PageHeader from '../../lib/components/PageHeader.svelte';
   import Button from '../../lib/components/Button.svelte';
-  import Badge from '../../lib/components/Badge.svelte';
   import CopyId from '../../lib/components/CopyId.svelte';
   import Input from '../../lib/components/Input.svelte';
   import Modal from '../../lib/components/Modal.svelte';
@@ -131,13 +130,6 @@
     return new Date(ts * 1000).toISOString().slice(0, 19).replace('T', ' ');
   }
 
-  function eventVariant(type: string): 'success' | 'danger' | 'warning' | 'default' {
-    if (type.includes('success') || type === 'user_created' || type === 'user_registered') return 'success';
-    if (type.includes('fail') || type.includes('denied') || type.includes('rejected')) return 'danger';
-    if (type.startsWith('admin_')) return 'warning';
-    return 'default';
-  }
-
   function detailsUsername(entry: AuditEntry): string | null {
     const d = entry.details;
     if (!d) return null;
@@ -181,6 +173,10 @@
   }
 </script>
 
+{#snippet eventName(type: string)}
+  <span class="au-code-sm" class:au-danger={/failed|denied|rejected/.test(type)}>{type}</span>
+{/snippet}
+
 <div class="au-page">
   <PageHeader title="Audit log" description={loadFailed ? 'Events unavailable' : `${total.toLocaleString()} ${total === 1 ? 'event' : 'events'}`}>
     <div class="header-actions">
@@ -207,7 +203,7 @@
   </button>
   <div class="filters" class:expanded={filtersOpen} id="audit-filters">
     <div class="field">
-      <label class="field-label au-nano" for="filter-event-type">Event type</label>
+      <label class="au-nano au-fg-3" for="filter-event-type">Event type</label>
       <select
         id="filter-event-type"
         class="au-input"
@@ -279,18 +275,19 @@
             <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_noninteractive_element_interactions -->
             <tr
               class:clickable
+              class:current={selected?.id === entry.id}
               onclick={clickable ? (e) => { if (!(e.target as Element).closest('button')) selected = entry; } : undefined}
               title={clickable ? 'Click to view actor details' : undefined}
             >
               <td class="au-code-sm au-mono au-fg-3 au-tabular" data-label="Time (UTC)">{formatTime(entry.timestamp)}</td>
               <td data-label="Event">
                 {#if clickable}
-                  <button class="event-button" aria-label="View {entry.event_type} details" onclick={() => selected = entry}>
-                    <Badge variant={eventVariant(entry.event_type)}>{entry.event_type}</Badge>
+                  <button class="event-button" aria-haspopup="dialog" aria-label="View {entry.event_type} details" onclick={() => selected = entry}>
+                    {@render eventName(entry.event_type)}
                     <Icon name="caret-right" />
                   </button>
                 {:else}
-                  <Badge variant={eventVariant(entry.event_type)}>{entry.event_type}</Badge>
+                  {@render eventName(entry.event_type)}
                 {/if}
               </td>
               <td data-label="User">
@@ -354,10 +351,10 @@
 </div>
 
 {#if selected}
-  <Modal title="Event details" onclose={() => { selected = null; }}>
+  <Modal drawer title="Event details" onclose={() => { selected = null; }}>
     <dl class="detail-list">
       <dt>Event</dt>
-      <dd><Badge variant={eventVariant(selected.event_type)}>{selected.event_type}</Badge></dd>
+      <dd>{@render eventName(selected.event_type)}</dd>
 
       <dt>Time</dt>
       <dd class="au-code-sm au-mono">{formatTime(selected.timestamp)} UTC</dd>
@@ -424,7 +421,6 @@
   }
   .filter-input, .field { min-width: 0; }
   .field { display: flex; flex-direction: column; gap: var(--sp-1); }
-  .field-label { color: var(--fg-3); letter-spacing: 0.06em; }
   .filter-actions { display: flex; gap: var(--sp-2); align-items: end; }
 
   .table-wrap { border: 1px solid var(--border-0); border-radius: var(--radius); overflow-x: auto; }
@@ -432,13 +428,14 @@
   thead th {
     height: 32px; padding: 0 var(--sp-3); text-align: left;
     background: var(--bg-1); color: var(--fg-4);
-    font-size: 11px; font-weight: 500; letter-spacing: 0.06em; text-transform: uppercase;
+    font-size: 12px; font-weight: 500;
     border-bottom: 1px solid var(--border-0); white-space: nowrap;
   }
   tbody tr { height: 32px; border-bottom: 1px solid var(--border-0); transition: background var(--duration-micro) var(--ease-out); }
   tbody tr:last-child { border-bottom: none; }
   tbody tr:hover { background: var(--bg-1); }
   tbody tr.clickable { cursor: pointer; }
+  tbody tr.current { background: var(--accent-subtle); box-shadow: inset 2px 0 var(--accent); }
   td { padding: 0 var(--sp-3); white-space: nowrap; }
   .col-time { width: 174px; }
   .col-event { width: 200px; }
@@ -457,11 +454,14 @@
     gap: var(--sp-1);
     background: none;
     border: none;
-    color: var(--fg-4);
+    color: var(--fg-1);
+    text-align: left;
+    max-width: 100%;
+    overflow-wrap: anywhere;
     cursor: pointer;
     padding-block: var(--sp-1);
   }
-  .clickable:hover .event-button { color: var(--fg-1); }
+  .clickable:hover .event-button, .current .event-button, .event-button:focus-visible { color: var(--focus-ring); }
   .empty-row { padding: var(--sp-8) !important; text-align: center; }
 
   .pager {
@@ -492,9 +492,9 @@
   .gap { padding: 0 var(--sp-2); color: var(--fg-4); font-family: 'IBM Plex Mono', monospace; }
 
   .ghost-label { font-style: italic; }
-  .detail-list { display: grid; grid-template-columns: 120px 1fr; gap: var(--sp-2) var(--sp-4); margin: 0; }
-  .detail-list dt { color: var(--fg-4); font-size: 11px; font-weight: 500; text-transform: uppercase; letter-spacing: 0.06em; display: flex; align-items: center; }
-  .detail-list dd { margin: 0; display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-1); word-break: break-all; }
+  .detail-list { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--sp-3) var(--sp-4); margin: 0; }
+  .detail-list dt { color: var(--fg-4); font-size: 12px; font-weight: 500; }
+  .detail-list dd { margin: 0; display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-1); overflow-wrap: anywhere; }
   .detail-json { white-space: pre-wrap; background: var(--bg-1); border: 1px solid var(--border-0); border-radius: var(--radius); padding: var(--sp-2); align-items: flex-start; }
 
   @media (max-width: 639.98px) {
@@ -544,14 +544,13 @@
     tbody tr td::before {
       content: attr(data-label);
       font-family: 'IBM Plex Sans', sans-serif;
-      font-size: 11px;
-      text-transform: uppercase;
-      letter-spacing: 0.08em;
+      font-size: 12px;
+      font-weight: 500;
       color: var(--fg-4);
     }
-    .event-button { max-width: 100%; padding: 0; text-align: left; }
-    td :global(.badge) { height: auto; min-height: 18px; max-width: 100%; white-space: normal; }
-    .detail-list { grid-template-columns: minmax(0, 1fr); }
+    .event-button { padding: 0; }
+    .detail-list { grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); }
+    .detail-list dd { margin-bottom: var(--sp-2); }
     .ua-cell { max-width: none; }
     .col-time, .col-event, .col-user, .col-ip { width: auto; }
   }

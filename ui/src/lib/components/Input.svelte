@@ -66,7 +66,6 @@
 
   .field-label {
     color: var(--fg-3);
-    letter-spacing: 0.06em;
   }
 
   .has-error .au-input { border-color: var(--danger); }

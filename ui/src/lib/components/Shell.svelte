@@ -1,4 +1,5 @@
 <script lang="ts">
+  import mark from '../../assets/authere.svg';
   import Icon from './Icon.svelte';
   import { logout } from '../api';
   import { adminNav, userNav, type ConsolePage } from '../navigation';
@@ -62,6 +63,24 @@
 
 <svelte:window onkeydown={onKeydown} />
 
+{#snippet navList(mobile: boolean)}
+  <ul class="rail-nav" class:drawer-nav={mobile}>
+    {#each nav as item}
+      <li class:personal={isAdmin && item.id === 'account'}>
+        <a
+          href={item.href}
+          class="nav-item"
+          onclick={mobile ? closeDrawer : undefined}
+          aria-current={activePage === item.id ? 'page' : undefined}
+        >
+          <Icon name={activePage === item.id ? `${item.icon}-fill` : item.icon} />
+          <span>{item.label}</span>
+        </a>
+      </li>
+    {/each}
+  </ul>
+{/snippet}
+
 <div class="shell">
   <!-- Mobile top bar (hidden on desktop) -->
   <header class="topbar" inert={drawerOpen}>
@@ -78,11 +97,7 @@
       <Icon name="list" />
     </button>
     <a href={isAdmin ? '/admin' : '/account'} class="topbar-logo" aria-label="Authere home">
-      <svg width="22" height="22" viewBox="0 0 22 22" fill="none" xmlns="http://www.w3.org/2000/svg">
-        <rect width="22" height="22" rx="4" fill="#3B82F6" fill-opacity="0.15"/>
-        <path d="M11 4L17 8v6l-6 4-6-4V8l6-4z" stroke="#3B82F6" stroke-width="1.5" stroke-linejoin="round" fill="none"/>
-        <circle cx="11" cy="11" r="2" fill="#3B82F6"/>
-      </svg>
+      <img src={mark} width="20" height="20" alt="" />
       <span class="au-h4">authere</span>
     </a>
     {#if username}
@@ -90,32 +105,14 @@
     {/if}
   </header>
 
-  <!-- Left rail — desktop / tablet -->
+  <!-- Desktop rail -->
   <nav class="rail" aria-label="Primary">
     <a href={isAdmin ? '/admin' : '/account'} class="rail-logo" aria-label="Authere home">
-      <svg width="22" height="22" viewBox="0 0 22 22" fill="none" xmlns="http://www.w3.org/2000/svg">
-        <rect width="22" height="22" rx="4" fill="#3B82F6" fill-opacity="0.15"/>
-        <path d="M11 4L17 8v6l-6 4-6-4V8l6-4z" stroke="#3B82F6" stroke-width="1.5" stroke-linejoin="round" fill="none"/>
-        <circle cx="11" cy="11" r="2" fill="#3B82F6"/>
-      </svg>
+      <img src={mark} width="20" height="20" alt="" />
       <span class="rail-wordmark au-h4">authere</span>
     </a>
 
-    <ul class="rail-nav">
-      {#each nav as item}
-        <li class:personal={isAdmin && item.id === 'account'}>
-          <a
-            href={item.href}
-            class="nav-item"
-            class:active={activePage === item.id}
-            aria-current={activePage === item.id ? 'page' : undefined}
-          >
-            <Icon name={item.icon} />
-            <span>{item.label}</span>
-          </a>
-        </li>
-      {/each}
-    </ul>
+    {@render navList(false)}
 
     <div class="rail-footer">
       {#if username}
@@ -150,11 +147,7 @@
     >
       <div class="drawer-header">
         <a href={isAdmin ? '/admin' : '/account'} class="rail-logo" aria-label="Authere home" onclick={closeDrawer}>
-          <svg width="22" height="22" viewBox="0 0 22 22" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <rect width="22" height="22" rx="4" fill="#3B82F6" fill-opacity="0.15"/>
-            <path d="M11 4L17 8v6l-6 4-6-4V8l6-4z" stroke="#3B82F6" stroke-width="1.5" stroke-linejoin="round" fill="none"/>
-            <circle cx="11" cy="11" r="2" fill="#3B82F6"/>
-          </svg>
+          <img src={mark} width="20" height="20" alt="" />
           <span class="rail-wordmark au-h4">authere</span>
         </a>
         <button
@@ -168,22 +161,7 @@
           <Icon name="x" />
         </button>
       </div>
-      <ul class="rail-nav drawer-nav">
-        {#each nav as item}
-          <li class:personal={isAdmin && item.id === 'account'}>
-            <a
-              href={item.href}
-              class="nav-item"
-              class:active={activePage === item.id}
-              aria-current={activePage === item.id ? 'page' : undefined}
-              onclick={closeDrawer}
-            >
-              <Icon name={item.icon} />
-              <span>{item.label}</span>
-            </a>
-          </li>
-        {/each}
-      </ul>
+      {@render navList(true)}
       <div class="rail-footer">
         {#if username}
           <a href="/account" class="rail-user au-micro au-mono" onclick={closeDrawer}>{username}</a>
@@ -227,7 +205,7 @@
     display: flex;
     align-items: center;
     gap: var(--sp-2);
-    padding: var(--sp-1) var(--sp-3) var(--sp-3);
+    padding: var(--sp-1) 14px var(--sp-4);
     text-decoration: none;
     color: var(--fg-1);
   }
@@ -258,15 +236,18 @@
                 color var(--duration-micro) var(--ease-out);
   }
 
-  .nav-item :global(.au-icon) { font-size: 15px; }
+  .nav-item :global(.au-icon) { font-size: 16px; }
 
-  .nav-item:hover { background: var(--bg-3); color: var(--fg-2); }
-  .nav-item.active {
-    background: var(--accent-subtle);
-    box-shadow: inset 2px 0 var(--accent);
-    color: var(--fg-1);
+  .nav-item:hover { background: var(--bg-2); color: var(--fg-2); }
+  .nav-item[aria-current="page"] {
+    background: var(--bg-4);
+    color: var(--fg-0);
+    font-weight: 600;
   }
-  .nav-item.active :global(.au-icon) { color: var(--focus-ring); }
+  .nav-item[aria-current="page"] :global(.au-icon) { color: var(--focus-ring); }
+  @media (forced-colors: active) {
+    .nav-item[aria-current="page"] { text-decoration: underline; text-underline-offset: 3px; }
+  }
   .personal {
     border-top: 1px solid var(--border-1);
     margin-top: var(--sp-2);
@@ -396,6 +377,8 @@
       justify-content: space-between;
       padding: 0 var(--sp-3);
     }
+
+    .drawer-header .rail-logo { padding: 0 var(--sp-2); }
 
     .drawer-close {
       width: 36px;

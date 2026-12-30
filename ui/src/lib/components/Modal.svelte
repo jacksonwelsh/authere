@@ -127,7 +127,7 @@
     padding: var(--sp-4) var(--sp-4) 0;
     flex-shrink: 0;
   }
-  .drawer { justify-content: flex-end; background: rgba(0,0,0,0.36); }
+  .drawer { overflow: clip; justify-content: flex-end; background: rgba(0,0,0,0.36); }
   .drawer .modal {
     height: 100dvh;
     max-height: 100dvh;

@@ -5,7 +5,6 @@
     adminChangePassword, createPasswordResetLink, listUserAppPasswords, deleteUserAppPassword,
     type User, type Role, type AuditEntry, type PasswordResetLink, type AppPassword,
   } from '../../lib/api';
-  import Badge from '../../lib/components/Badge.svelte';
   import Button from '../../lib/components/Button.svelte';
   import CopyId from '../../lib/components/CopyId.svelte';
   import Icon from '../../lib/components/Icon.svelte';
@@ -28,7 +27,6 @@
     password: `Password — ${user.username}`,
     apps: `App passwords — ${user.username}`,
   });
-  const initials = $derived(user.name.trim().split(/\s+/).slice(0, 2).map(part => Array.from(part)[0]).join('').toUpperCase());
   let roles = $state<Role[]>([]);
   let memberships = $state<Role[]>([]);
   let rolesFailed = $state(false);
@@ -238,7 +236,6 @@
     <div class="summary">
       <section aria-label="Profile">
         <div class="line">
-          <div class="avatar" aria-hidden="true">{initials}</div>
           <div class="identity">
             <h3 class="au-h3">{user.name}</h3>
             <span class="au-code-sm au-fg-3">{user.username}</span>
@@ -264,11 +261,7 @@
           <div class="line"><p role="alert" class="au-small">Could not load roles.</p>
             <Button size="sm" onclick={loadRoles}>Try again</Button></div>
         {:else if memberships.length}
-          <div class="badges">
-            {#each memberships as role (role.id)}
-              <Badge>{role.name}</Badge>
-            {/each}
-          </div>
+          <p class="au-small">{memberships.map(role => role.name).join(', ')}</p>
         {:else}
           <p class="au-small au-fg-3">No roles assigned.</p>
         {/if}
@@ -465,18 +458,6 @@
     gap: var(--sp-3);
   }
   .identity { flex: 1; min-width: 0; }
-  .avatar {
-    display: grid;
-    place-items: center;
-    flex: none;
-    width: 42px;
-    height: 42px;
-    border-radius: 50%;
-    background: var(--accent-subtle);
-    border: 1px solid var(--border-1);
-    color: var(--focus-ring);
-    font-weight: 600;
-  }
   .profile {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
@@ -484,23 +465,21 @@
   }
   .profile dt { color: var(--fg-3); }
   .profile dd { text-align: right; }
-  .badges { display: flex; flex-wrap: wrap; gap: var(--sp-1); }
-  .badges :global(.badge) { max-width: 100%; height: auto; min-height: 20px; white-space: normal; }
-  .actions { display: grid; gap: var(--sp-1); }
+  .actions { display: grid; }
   .actions button {
-    background: var(--bg-2);
-    border: 1px solid var(--border-1);
-    border-radius: var(--radius);
+    background: none;
+    border: 0;
     display: flex;
     align-items: center;
     gap: var(--sp-2);
     color: var(--fg-2);
-    padding-inline: var(--sp-3);
+    padding-inline: var(--sp-1);
     height: 38px;
     cursor: pointer;
     font-size: 13px;
   }
   .actions button :global(.au-icon:last-child) { margin-left: auto; color: var(--fg-4); }
+  .actions button + button { border-top: 1px solid var(--border-0); }
   .actions button:hover { background: var(--bg-3); }
   .line a { color: var(--focus-ring); text-decoration: none; }
   .line a:hover { text-decoration: underline; }

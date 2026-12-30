@@ -108,7 +108,7 @@
 </section>
 
 {#if adding || removing}
-  <Modal title={removing ? 'Remove SSH key' : 'Add SSH key'} onclose={close}>
+  <Modal drawer={!removing} title={removing ? 'Remove SSH key' : 'Add SSH key'} onclose={close}>
     <div class="fields">
       {#if removing}
         <p class="au-small">Remove <strong>{removing.name}</strong>? SSH servers will no longer receive this key from Authere.</p>

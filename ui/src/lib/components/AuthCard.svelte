@@ -1,4 +1,5 @@
 <script lang="ts">
+  import mark from '../../assets/authere.svg';
   import Icon from './Icon.svelte';
   import type { Snippet } from 'svelte';
   let { title, description, onsubmit, children, error, actions, footer }: {
@@ -14,15 +15,11 @@
 
 <svelte:head><title>{title} · Authere</title></svelte:head>
 
-<div class="auth-bg au-dotgrid">
+<div class="auth-bg">
   <div class="auth-shell">
     <header class="auth-header">
       <div class="auth-logo">
-        <svg width="28" height="28" viewBox="0 0 28 28" fill="none" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
-          <rect width="28" height="28" rx="4" fill="#3B82F6" fill-opacity="0.15"/>
-          <path d="M14 5L21 9.5v9L14 23l-7-4.5v-9L14 5z" stroke="#3B82F6" stroke-width="1.5" stroke-linejoin="round" fill="none"/>
-          <circle cx="14" cy="14" r="2.5" fill="#3B82F6"/>
-        </svg>
+        <img src={mark} width="24" height="24" alt="" />
         <span class="au-h4">authere</span>
       </div>
       <h1 class="au-h3">{title}</h1>

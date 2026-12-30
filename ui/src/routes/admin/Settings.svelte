@@ -239,7 +239,7 @@
 </script>
 
 <div class="au-page au-stack settings">
-  <PageHeader title="Settings" description="System-wide configuration" />
+  <PageHeader title="Settings" />
 
   {#if loading}
     <div class="au-loading au-fg-4 au-small"><Icon name="circle-notch" /> Loading…</div>

@@ -37,18 +37,11 @@ html, body, #app {
 .au-body { font-size: 14px; line-height: 1.5; }
 .au-small { font-size: 13px; line-height: 1.45; }
 .au-micro { font-size: 12px; line-height: 1.4; }
-.au-nano { font-size: 11px; line-height: 1.4; text-transform: uppercase; letter-spacing: 0.08em; }
+.au-nano { font-size: 12px; line-height: 1.4; font-weight: 500; }
 .au-code { font-family: var(--mono); font-size: 13px; line-height: 1.5; }
 .au-code-sm { font-family: var(--mono); font-size: 12px; line-height: 1.4; }
-.au-label { font-family: var(--mono); font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; }
 .au-tabular { font-variant-numeric: tabular-nums; }
 .au-mono, code, pre { font-family: var(--mono); }
-
-/* Dot grid background texture */
-.au-dotgrid {
-  background-image: radial-gradient(circle, rgba(255,255,255,0.04) 1px, transparent 1px);
-  background-size: 24px 24px;
-}
 
 /* Color utilities */
 .au-fg-1 { color: var(--fg-1); }

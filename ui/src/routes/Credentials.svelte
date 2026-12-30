@@ -258,7 +258,7 @@
 </script>
 
 <div class="au-page au-stack">
-  <PageHeader title="Credentials" description="Manage your sign-in methods and SSH keys" />
+  <PageHeader title="Credentials" />
 
   <Passkeys />
 

@@ -71,7 +71,7 @@ test.describe('admin users', () => {
     await adminPage.route('**/api/users/*/roles', route => route.fulfill({ status: 503 }), { times: 1 });
     await adminPage.goto(`${appURL}/admin`);
     const row = adminPage.locator('tbody tr').filter({ hasText: 'e2e_admin' });
-    await row.locator('.user-name').click();
+    await row.locator('.row-name').click();
     const dialog = adminPage.getByRole('dialog');
     await expect(dialog.getByRole('alert')).toContainText('Could not load roles');
     await expect(dialog.locator('.role-row')).toHaveCount(0);

@@ -157,8 +157,8 @@
 </div>
 
 {#if showCreate}
-  <Modal title="New invitation" onclose={() => { showCreate = false; resetCreateForm(); }}>
-    <div class="au-form">
+  <Modal drawer title="New invitation" onclose={() => { showCreate = false; resetCreateForm(); }}>
+    <form class="au-form" id="create-invite" onsubmit={e => { e.preventDefault(); handleCreate(); }}>
       <Input label="Label" bind:value={newLabel} placeholder="Optional description" />
       <Input
         label="Max uses"
@@ -167,10 +167,10 @@
         placeholder="Unlimited"
       />
       <Input label="Expires at" type="datetime-local" bind:value={newExpiresAt} />
-    </div>
+    </form>
     {#snippet actions()}
       <Button variant="secondary" onclick={() => { showCreate = false; resetCreateForm(); }}>Cancel</Button>
-      <Button variant="primary" loading={creating} disabled={creating} onclick={handleCreate}>Create</Button>
+      <Button variant="primary" loading={creating} type="submit" form="create-invite">Create</Button>
     {/snippet}
   </Modal>
 {/if}

@@ -102,14 +102,14 @@
 </div>
 
 {#if showCreate}
-  <Modal title="Add role" onclose={() => showCreate = false}>
-    <div class="au-form">
+  <Modal drawer title="Add role" onclose={() => showCreate = false}>
+    <form class="au-form" id="create-role" onsubmit={e => { e.preventDefault(); handleCreate(); }}>
       <Input label="Name" bind:value={newName} placeholder="viewer" />
       <Input label="Description" bind:value={newDescription} placeholder="Optional description" />
-    </div>
+    </form>
     {#snippet actions()}
       <Button variant="secondary" onclick={() => showCreate = false}>Cancel</Button>
-      <Button variant="primary" loading={creating} disabled={!newName || creating} onclick={handleCreate}>
+      <Button variant="primary" loading={creating} disabled={!newName || creating} type="submit" form="create-role">
         Create role
       </Button>
     {/snippet}

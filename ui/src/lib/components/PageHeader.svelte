@@ -3,7 +3,7 @@
 
   let { title, description, children }: {
     title: string;
-    description: string;
+    description?: string;
     children?: Snippet;
   } = $props();
 </script>
@@ -13,7 +13,7 @@
 <header>
   <div>
     <h1 class="au-h3">{title}</h1>
-    <p class="au-small au-fg-3">{description}</p>
+    {#if description}<p class="au-small au-fg-3">{description}</p>{/if}
   </div>
   {@render children?.()}
 </header>
@@ -27,7 +27,7 @@
     gap: var(--sp-3);
     margin-bottom: var(--sp-5);
   }
-  h1 { margin-bottom: var(--sp-1); }
+  header > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-2); }
   @media (max-width: 639.98px) {
     header { margin-bottom: var(--sp-4); }
   }
