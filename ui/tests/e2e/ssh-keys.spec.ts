@@ -121,7 +121,8 @@ test('SSH admin maps a local account, applies roles and manages one-time tokens'
   });
   await page.reload();
   const row = page.getByRole('row').filter({ hasText: 'Build host' });
-  await row.getByRole('button', { name: 'Edit' }).click();
+  const edit = row.getByRole('button', { name: 'Build host' });
+  await edit.click();
   await button('Remove admin').click();
   await expect(button('Save changes')).toBeDisabled();
   await modal.getByLabel('Who can sign in').selectOption({ label: 'Any mapped user' });
@@ -133,7 +134,8 @@ test('SSH admin maps a local account, applies roles and manages one-time tokens'
   expect(allowed.status()).toBe(200);
   expect((await allowed.json()).user_id).toBe(user.id);
 
-  await row.getByRole('button', { name: 'Config' }).click();
+  await edit.click();
+  await button('Config').click();
   await expect(modal).toContainText('Builder → deploy');
   await expect(tokenField).toHaveCount(0);
   await button('Rotate token').click();
@@ -155,8 +157,11 @@ test('SSH admin maps a local account, applies roles and manages one-time tokens'
   await button('Confirm new token').click();
   const third = await tokenField.innerText();
   expect((await offer(third)).status()).toBe(403);
-  await button('Close').last().click();
-  await row.getByRole('button', { name: 'Edit', exact: true }).click();
+  await button('Back').click();
+  await button('Config').click();
+  await expect(button('Rotate token')).toBeVisible();
+  await expect(tokenField).toHaveCount(0);
+  await button('Back').click();
   await button('Delete').click();
   await page.getByRole('dialog', { name: 'Delete application' }).getByRole('button', { name: 'Delete application' }).click();
   await expect(row).toHaveCount(0);
@@ -186,9 +191,12 @@ test('automatic mapping needs a host check and stays revoked after removal', asy
     data: { username: user.username, public_key: ed25519, auto_mapping },
   })).status();
   await page.goto(`${appURL}/admin/applications`);
-  const open = page.getByRole('row').filter({ hasText: 'Uploads' }).getByRole('button', { name: 'Config' });
-  await open.click();
   const modal = page.getByRole('dialog');
+  async function openConfig() {
+    await page.getByRole('button', { name: 'Uploads', exact: true }).click();
+    await modal.getByRole('button', { name: 'Config', exact: true }).click();
+  }
+  await openConfig();
   const mode = modal.getByLabel('Automatic mapping');
   await expect(mode).toHaveValue('off');
   expect(await offer('sftp_vacant')).toBe(403);
@@ -199,7 +207,7 @@ test('automatic mapping needs a host check and stays revoked after removal', asy
   expect(await offer('sftp_vacant')).toBe(200);
   expect(await offer()).toBe(403);
   await modal.getByRole('button', { name: 'Close' }).last().click();
-  await open.click();
+  await openConfig();
   await expect(mode).toHaveValue('sftp');
   await expect(modal).toContainText('Uploader → Uploader · Automatic');
   await modal.getByRole('button', { name: 'Remove', exact: true }).click();

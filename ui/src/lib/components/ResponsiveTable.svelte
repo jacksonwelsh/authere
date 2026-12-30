@@ -160,6 +160,24 @@
     box-shadow: inset 2px 0 var(--accent);
   }
 
+  .interactive :global(.row-end) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-2);
+  }
+  .interactive :global(.row-end)::after {
+    content: '';
+    flex-shrink: 0;
+    color: var(--fg-4);
+    width: 6px;
+    height: 6px;
+    margin-right: 4px;
+    border: solid currentColor;
+    border-width: 1px 1px 0 0;
+    transform: rotate(45deg);
+  }
+
   .table-wrap {
     container-type: inline-size;
     border: 1px solid var(--border-0);

@@ -17,6 +17,8 @@ test.describe('admin applications', () => {
 
     const row = adminPage.locator('tr', { hasText: 'E2E App' });
     await expect(row).toBeVisible();
+    await expect(row.getByRole('button', { name: /^(Edit|Config)$/ })).toHaveCount(0);
+    await expect(adminPage.getByRole('columnheader', { name: 'Actions' })).toHaveCount(0);
 
     await row.getByText('e2e-custom').click();
     await expect(modal.getByRole('textbox', { name: 'Slug' })).toHaveCount(0);
@@ -61,14 +63,15 @@ test.describe('admin applications', () => {
     await expect(dialog.getByRole('button', { name: 'Copy client secret' })).toBeVisible();
     await page.keyboard.press('Escape');
 
-    const row = page.getByRole('row').filter({ hasText: 'Test client' });
-    await row.getByRole('button', { name: 'Config' }).click();
-    await expect(dialog).toContainText('https://client.example.com/auth');
-    await expect(dialog.getByRole('button', { name: 'Copy client secret' })).toHaveCount(0);
-    await page.keyboard.press('Escape');
-    await row.getByRole('button', { name: 'Edit' }).click();
+    await page.getByRole('button', { name: 'Test client', exact: true }).press('Enter');
     await dialog.getByLabel('Name', { exact: true }).fill('New client name');
     await redirects.fill('https://client.example.com/callback#fragment');
+    await dialog.getByRole('button', { name: 'Config', exact: true }).press('Enter');
+    await expect(dialog).toContainText('https://client.example.com/auth');
+    await expect(dialog).not.toContainText('callback#fragment');
+    await expect(dialog.getByRole('button', { name: 'Copy client secret' })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(redirects).toHaveValue('https://client.example.com/callback#fragment');
     const save = dialog.getByRole('button', { name: 'Save changes' });
     await save.click();
     await expect(dialog.getByRole('alert')).toContainText('fragment');
@@ -102,8 +105,9 @@ test.describe('admin applications', () => {
     await createModal.getByLabel('Hostname or regex').fill('^config\\.example\\.com$');
     await createModal.getByRole('button', { name: /create application/i }).click();
 
-    const row = adminPage.locator('tr', { hasText: 'Config App' });
-    await row.getByRole('button', { name: /^config$/i }).click();
+    const opener = adminPage.getByRole('button', { name: 'Config App', exact: true });
+    await opener.click();
+    await adminPage.getByRole('dialog').getByRole('button', { name: 'Config', exact: true }).click();
 
     const snippet = adminPage.getByRole('dialog');
     await expect(snippet).toContainText('forward_auth');
@@ -111,5 +115,8 @@ test.describe('admin applications', () => {
     await expect(snippet).toContainText('config.example.com');
     await expect(snippet).toContainText('AUTHERE_INTERNAL_HOST:3000');
     await expect(snippet).toContainText('header_up X-Authere-Target-Host {http.request.host}');
+    await snippet.getByRole('button', { name: 'Close', exact: true }).first().click();
+    await expect(snippet).toHaveCount(0);
+    await expect(opener).toBeFocused();
   });
 });

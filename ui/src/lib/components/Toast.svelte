@@ -65,7 +65,7 @@
     }
   }
 
-  /* Keep the drawer's footer and close control usable during consecutive edits. */
+  /* Keep the drawer's header and footer controls usable during consecutive edits. */
   :global(body:has(.overlay.drawer)) .toast-stack {
     right: auto;
     left: var(--sp-6);
@@ -74,6 +74,10 @@
     :global(body:has(.overlay.drawer)) .toast-stack {
       inset: var(--sp-2) var(--sp-14) auto auto;
       max-width: calc(100vw - var(--sp-14) * 2);
+    }
+    :global(body:has(.drawer .modal-header .btn)) .toast-stack {
+      inset-inline: var(--sp-3) auto;
+      max-width: calc(100vw - 160px);
     }
     .toast { min-width: 0; }
   }

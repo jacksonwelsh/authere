@@ -129,7 +129,7 @@
         {:else if column.key === 'username'}{item.username}
         {:else if column.key === 'email'}{item.email || '—'}
         {:else if column.key === 'id'}
-          <span class="user-id"><CopyId id={item.id} /></span>
+          <span class="row-end"><CopyId id={item.id} /></span>
         {/if}
       {/snippet}
       {#snippet empty()}
@@ -198,22 +198,6 @@
     cursor: pointer;
   }
   .search button:hover { color: var(--focus-ring); }
-  .user-id {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--sp-2);
-    color: var(--fg-4);
-  }
-  .user-id::after {
-    content: '';
-    width: 6px;
-    height: 6px;
-    margin-right: 4px;
-    border: solid currentColor;
-    border-width: 1px 1px 0 0;
-    transform: rotate(45deg);
-  }
   @media (max-width: 639.98px) {
     .search { order: 1; width: 100%; }
     .search kbd { display: none; }

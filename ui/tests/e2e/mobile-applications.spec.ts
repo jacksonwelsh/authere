@@ -10,6 +10,8 @@ test('changes application access by touch without losing the draft on cancel', a
   const app = await created.json();
   await page.goto(`${appURL}/admin/applications`);
   const card = page.getByTestId(`card-${app.id}`);
+  await expect(card).toBeVisible();
+  await expect(card.getByTestId('action-menu-trigger')).toHaveCount(0);
   await card.getByText('photos.example.com').tap();
   const drawer = page.getByRole('dialog', { name: 'Edit application' });
   await drawer.getByRole('button', { name: 'Remove admin' }).tap();
@@ -17,6 +19,11 @@ test('changes application access by touch without losing the draft on cancel', a
   await expect(save).toBeDisabled();
   await drawer.getByLabel('Find a role').tap();
   await drawer.getByRole('option', { name: 'user', exact: true }).tap();
+  await drawer.getByRole('button', { name: 'Config', exact: true }).tap();
+  const config = page.getByRole('dialog');
+  await expect(config).toContainText('photos.example.com');
+  await config.getByRole('button', { name: 'Back' }).tap();
+  await expect(drawer.getByRole('button', { name: 'Remove user' })).toBeVisible();
   await drawer.getByRole('button', { name: 'Delete' }).tap();
   await page.getByRole('dialog', { name: 'Delete application' }).getByRole('button', { name: 'Cancel' }).tap();
   await expect(drawer.getByRole('button', { name: 'Remove user' })).toBeVisible();

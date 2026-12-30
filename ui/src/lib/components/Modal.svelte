@@ -6,12 +6,13 @@
     title: string;
     onclose: () => void;
     children: import('svelte').Snippet;
+    headerAction?: import('svelte').Snippet;
     actions?: import('svelte').Snippet;
     width?: number;
     drawer?: boolean;
     onback?: () => void;
   }
-  let { title, onclose, children, actions, width, drawer = false, onback }: Props = $props();
+  let { title, onclose, children, headerAction, actions, width, drawer = false, onback }: Props = $props();
   let dialog: HTMLDivElement;
   let body: HTMLDivElement;
   const titleId = $props.id();
@@ -79,6 +80,7 @@
         </button>
       {/if}
       <h2 id={titleId} class="au-h4">{title}</h2>
+      {@render headerAction?.()}
       <button class="close-btn" onclick={onclose} aria-label="Close">
         <Icon name="x" />
       </button>
