@@ -276,8 +276,9 @@ async fn run() -> Result<bool, AppError> {
         .routes(routes!(auth::forward_redirect))
         .routes(routes!(auth::forward_auth_callback))
         .routes(routes!(auth::forward_auth_start))
-        .routes(routes!(auth::lookup_forward_app))
         // Browser-friendly auth
+        .routes(routes!(auth::lookup_forward_app))
+        .routes(routes!(auth::lookup_oidc_app))
         .routes(routes!(auth::browser_login))
         .routes(routes!(passkeys::list))
         .routes(routes!(passkeys::register_start))

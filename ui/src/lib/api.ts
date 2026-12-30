@@ -318,16 +318,30 @@ export const registerUser = (data: RegisterInput) =>
 export const validateInvite = (code: string) =>
   request<{ valid: boolean }>(`/api/register/validate-invite?code=${encodeURIComponent(code)}`);
 
-/**
- * Look up the forward_auth application that owns the given redirect URL so
- * the login page can show "Sign in to continue to {appName}". Returns null
- * if no forward_auth app matches (e.g., OIDC redirect, unknown host).
- */
-export async function lookupForwardApp(redirectUri: string): Promise<{ name: string } | null> {
+/** Send only the destination identifiers. Keep the original continuation,
+ * including OIDC state, nonce and PKCE parameters, out of the name lookup. */
+export async function lookupLoginApp(continuation: string): Promise<{ name: string } | null> {
+  const url = new URL(continuation, window.location.origin);
+  if (url.origin !== window.location.origin) return null;
+  const params = url.searchParams;
+  const target = params.get('redirect_uri');
+  if (!target || params.getAll('redirect_uri').length !== 1) return null;
+
+  const query = new URLSearchParams({ redirect_uri: target });
+  let endpoint: string;
+  if (url.pathname === '/oauth/authorize') {
+    const clientId = params.get('client_id');
+    if (!clientId || params.getAll('client_id').length !== 1) return null;
+    query.set('client_id', clientId);
+    endpoint = '/api/auth/oidc-app';
+  } else if (url.pathname === '/api/auth/forward-redirect') {
+    endpoint = '/api/auth/forward-app';
+  } else {
+    return null;
+  }
+
   try {
-    return await request<{ name: string }>(
-      `/api/auth/forward-app?redirect_uri=${encodeURIComponent(redirectUri)}`,
-    );
+    return await request<{ name: string }>(`${endpoint}?${query}`);
   } catch (err) {
     if (err instanceof ApiError && (err.status === 404 || err.status === 400)) return null;
     throw err;

@@ -1357,9 +1357,45 @@ pub struct ForwardAppQuery {
 }
 
 #[derive(Debug, Serialize, ToSchema)]
-pub struct ForwardAppResponse {
-    /// Display name of the matched forward_auth application.
+pub struct LoginAppResponse {
+    /// Registered display name. No other client configuration is public here.
     pub name: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct OidcAppQuery {
+    pub client_id: String,
+    pub redirect_uri: String,
+}
+
+/// Identify the destination on the sign-in page using the same client and
+/// exact callback registration as /oauth/authorize. Never accept a display
+/// name from the browser or infer one from a shared callback host.
+#[utoipa::path(
+    get,
+    path = "/api/auth/oidc-app",
+    params(
+        ("client_id" = String, Query, description = "OIDC client ID"),
+        ("redirect_uri" = String, Query, description = "Registered callback URL")
+    ),
+    responses(
+        (status = 200, description = "Matching OIDC application", body = LoginAppResponse),
+        (status = 400, description = "Missing or malformed parameters"),
+        (status = 404, description = "No matching enabled OIDC application"),
+        (status = 500, description = "Internal server error")
+    ),
+    tag = AUTH_TAG,
+)]
+pub async fn lookup_oidc_app(
+    State(state): State<AppState>,
+    Query(query): Query<OidcAppQuery>,
+) -> Result<axum::Json<LoginAppResponse>, AppError> {
+    let mut conn = state.db_pool.acquire().await?;
+    let app = Application::get_by_oidc_client_id(&query.client_id, &mut conn)
+        .await?
+        .filter(|app| app.enabled && app.validate_redirect_uri(&query.redirect_uri))
+        .ok_or(AppError::NotFound)?;
+    Ok(axum::Json(LoginAppResponse { name: app.name }))
 }
 
 /// Look up the forward_auth application that owns the given URL so the login
@@ -1372,7 +1408,7 @@ pub struct ForwardAppResponse {
         ("redirect_uri" = String, Query, description = "Full external URL the user is trying to reach")
     ),
     responses(
-        (status = 200, description = "Matching forward_auth application", body = ForwardAppResponse),
+        (status = 200, description = "Matching forward_auth application", body = LoginAppResponse),
         (status = 400, description = "redirect_uri is malformed"),
         (status = 404, description = "No forward_auth application matches"),
         (status = 500, description = "Internal server error")
@@ -1382,13 +1418,13 @@ pub struct ForwardAppResponse {
 pub async fn lookup_forward_app(
     State(state): State<AppState>,
     Query(query): Query<ForwardAppQuery>,
-) -> Result<axum::Json<ForwardAppResponse>, AppError> {
+) -> Result<axum::Json<LoginAppResponse>, AppError> {
     let target = ForwardTarget::parse(&query.redirect_uri)?;
     target.ensure_protected_origin(&state.origin)?;
 
     let mut conn = state.db_pool.acquire().await?;
     match Application::find_matching(&target.host, &target.policy_path, &mut conn).await? {
-        Some(app) => Ok(axum::Json(ForwardAppResponse { name: app.name })),
+        Some(app) => Ok(axum::Json(LoginAppResponse { name: app.name })),
         None => Err(AppError::NotFound),
     }
 }

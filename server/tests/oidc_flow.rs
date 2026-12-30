@@ -27,7 +27,7 @@ use authere_server::AppState;
 use authere_server::application::{AppType, Application, CreateApplicationInput};
 use authere_server::browser_security::{BrowserSecurity, protect_browser_requests};
 use authere_server::db::DbEntity;
-use authere_server::handlers::oauth;
+use authere_server::handlers::{auth, oauth};
 use authere_server::rate_limit::{RateLimitConfig, RateLimiter};
 use authere_server::role::Role;
 use authere_server::user::User;
@@ -159,6 +159,7 @@ async fn setup() -> Fixture {
     };
 
     let (router, _) = OpenApiRouter::new()
+        .routes(routes!(auth::lookup_oidc_app))
         .routes(routes!(oauth::discovery))
         .routes(routes!(oauth::jwks))
         .routes(routes!(oauth::authorize))
@@ -234,6 +235,43 @@ fn get_with_cookie(uri: &str, cookie: Option<&str>) -> Request<Body> {
         b = b.header("cookie", c);
     }
     b.body(Body::empty()).unwrap()
+}
+
+#[tokio::test]
+async fn login_label_requires_an_enabled_oidc_client_and_its_exact_callback() {
+    let fx = setup().await;
+    let lookup = |client: &str, callback: &str| {
+        let url = format!(
+            "/api/auth/oidc-app?client_id={client}&redirect_uri={}&name=Untrusted",
+            urlencoding::encode(callback)
+        );
+        fx.router.clone().oneshot(get_with_cookie(&url, None))
+    };
+    let callback = "https://rp.example.com/cb";
+    let response = lookup(&fx.client_id, callback).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        body_json(response).await,
+        serde_json::json!({"name": "RP Confidential"})
+    );
+
+    for (client, redirect) in [
+        ("unknown", callback),
+        (fx.public_client_id.as_str(), callback),
+        (fx.client_id.as_str(), "https://rp.example.com/cb?extra=1"),
+        (fx.client_id.as_str(), "https://rp.example.com/logged-out"),
+    ] {
+        let response = lookup(client, redirect).await.unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+
+    sqlx::query("UPDATE applications SET enabled = 0 WHERE id = ?")
+        .bind(fx.app_id)
+        .execute(&fx.pool)
+        .await
+        .unwrap();
+    let disabled = lookup(&fx.client_id, callback).await.unwrap();
+    assert_eq!(disabled.status(), StatusCode::NOT_FOUND);
 }
 
 fn post_form(uri: &str, body: &str, extra_headers: &[(&str, &str)]) -> Request<Body> {

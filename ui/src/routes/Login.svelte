@@ -1,6 +1,6 @@
 <script lang="ts">
   import Icon from '../lib/components/Icon.svelte';
-  import { login, lookupForwardApp, ApiError } from '../lib/api';
+  import { login, lookupLoginApp, ApiError } from '../lib/api';
   import { sanitizeLoginRedirect } from '../lib/redirect';
   import AuthCard from '../lib/components/AuthCard.svelte';
   import Button from '../lib/components/Button.svelte';
@@ -22,22 +22,9 @@
 
   const redirectUri = sanitizeLoginRedirect(rawRedirect, window.location.origin);
 
-  // When forward auth bounces a user here, the redirect_uri looks like
-  // /api/auth/forward-redirect?redirect_uri=https%3A%2F%2Fapp.example.com%2F...
-  // Pull the inner URL so we can ask the server which app it belongs to.
-  function extractForwardTarget(raw: string): string | null {
-    const prefix = '/api/auth/forward-redirect?';
-    if (!raw.startsWith(prefix)) return null;
-    const params = new URLSearchParams(raw.slice(prefix.length));
-    return params.get('redirect_uri');
-  }
-
-  const forwardTarget = extractForwardTarget(redirectUri);
-  if (forwardTarget) {
-    lookupForwardApp(forwardTarget)
-      .then(result => { if (result) appName = result.name; })
-      .catch(() => { /* The app name is optional. */ });
-  }
+  lookupLoginApp(redirectUri)
+    .then(result => { if (result) appName = result.name; })
+    .catch(() => { /* The app name is optional. */ });
 
   function parseErrorCode(body: string): string | null {
     try {

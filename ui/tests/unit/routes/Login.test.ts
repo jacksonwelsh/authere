@@ -119,6 +119,40 @@ describe('Login', () => {
     expect(alert).toHaveTextContent(/code did not match/i);
   });
 
+  describe('OIDC app name', () => {
+    it('sends only the client ID and exact callback and shows the registered name', async () => {
+      const callback = 'https://media.example.com/cb?context=a%2Bb&lang=en';
+      const params = new URLSearchParams({
+        client_id: 'media', redirect_uri: callback, response_type: 'code',
+        state: 'private', nonce: 'random', code_challenge: 'challenge', name: 'Fake',
+      });
+      let lookedUp: [string, string][] = [];
+      server.use(http.get('/api/auth/oidc-app', ({ request }) => {
+        lookedUp = [...new URL(request.url).searchParams];
+        return HttpResponse.json({ name: 'Jellyfin' });
+      }));
+      const next = encodeURIComponent(`/oauth/authorize?${params}`);
+      window.history.replaceState({}, '', `/login?name=Fake&redirect_uri=${next}`);
+      render(Login);
+      expect(await screen.findByText('Sign in to continue to Jellyfin.')).toBeInTheDocument();
+      expect(lookedUp.sort()).toEqual([['client_id', 'media'], ['redirect_uri', callback]]);
+    });
+
+    it('ignores ambiguous client IDs and names supplied in the login URL', async () => {
+      let called = false;
+      server.use(http.get('/api/auth/oidc-app', () => {
+        called = true;
+        return HttpResponse.json({ name: 'Wrong' });
+      }));
+      const next = encodeURIComponent('/oauth/authorize?client_id=a&client_id=b&redirect_uri=https://example.com/cb');
+      window.history.replaceState({}, '', `/login?name=Fake&redirect_uri=${next}`);
+      render(Login);
+      await new Promise(resolve => setTimeout(resolve, 10));
+      expect(called).toBe(false);
+      expect(screen.queryByText(/sign in to continue/i)).toBeNull();
+    });
+  });
+
   describe('forward auth app name', () => {
     function setForwardLoginUrl(target: string) {
       const inner = encodeURIComponent(`/api/auth/forward-redirect?redirect_uri=${encodeURIComponent(target)}`);

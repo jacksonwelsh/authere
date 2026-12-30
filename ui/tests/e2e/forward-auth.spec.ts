@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:https';
 import { request as httpRequest } from 'node:http';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -12,6 +13,37 @@ import { ADMIN_USERNAME, ADMIN_PASSWORD } from './helpers/server';
 // exercises actual browser cookie rules and the release server's complete SSO
 // flow, while keeping every connection inside the test machine.
 test.use({ ignoreHTTPSErrors: true });
+
+test('OIDC login names the registered client and resumes the authorization request', async ({ page, appURL, adminRequest }) => {
+  const callback = `${appURL}/sso/callback/authere`;
+  const created = await adminRequest.post('/api/applications', { data: {
+    name: 'Jellyfin', slug: 'media-test', app_type: 'oidc', oidc_es256: true,
+    oidc_redirect_uris: [callback],
+  }, failOnStatusCode: true });
+  const { id, oidc_client_id } = await created.json();
+  try {
+    const state = 'media+login/return=';
+    const query = new URLSearchParams({
+      client_id: oidc_client_id, redirect_uri: callback, response_type: 'code',
+      scope: 'openid profile', state, code_challenge_method: 'S256',
+      code_challenge: randomBytes(32).toString('base64url'),
+    });
+    await page.goto(`${appURL}/oauth/authorize?${query}`);
+    expect(new URL(page.url()).pathname).toBe('/login');
+    await expect(page.getByText('Sign in to continue to Jellyfin.', { exact: true })).toBeVisible();
+    await page.getByLabel('Username').fill(ADMIN_USERNAME);
+    await page.getByLabel('Password').fill(ADMIN_PASSWORD);
+    const returned = page.waitForRequest(request =>
+      request.isNavigationRequest() && request.url().startsWith(`${callback}?`));
+    await page.getByRole('button', { name: /^sign in$/i }).click();
+    const params = new URL((await returned).url()).searchParams;
+    expect(params.get('state')).toBe(state);
+    expect(params.has('code')).toBe(true);
+    expect(params.has('error')).toBe(false);
+  } finally {
+    await adminRequest.delete(`/api/applications/${id}`);
+  }
+});
 
 test('forward login and SSO skip the start redirect and isolate upstream credentials', async ({ page, appURL, adminRequest }) => {
   const certificateDir = mkdtempSync(join(tmpdir(), 'authere-forward-e2e-'));
